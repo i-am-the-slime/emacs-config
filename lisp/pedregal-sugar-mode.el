@@ -1053,6 +1053,90 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
   :ov-indices   '(4)
   :rehide-fn    #'pedregal-sugar--rehide-trailing-comma))
 
+;;; ── Pattern: single-field-struct ────────────────────────────────────────────
+;;
+;; Collapses a single-field keyed struct literal onto one line:
+;;   TypeName{
+;;       Field: value
+;;   }
+;; Becomes:  TypeName{ value }
+;;
+;; Two overlays:
+;;   ov1: literal_value_start .. value_start  →  "{ "
+;;   ov2: value_end .. literal_value_end      →  " }"
+;;
+;; Entry:  [zone-start zone-end lv-start value-start value-end lv-end ov1 ov2]
+;;           0          1        2        3           4         5      6   7
+
+(defvar-local pedregal-sugar--single-field-struct nil)
+(defvar-local pedregal-sugar--single-field-struct-revealed nil)
+
+(defun pedregal-sugar--scan-single-field-struct (root)
+  (let (result (stack (list root)))
+    (while stack
+      (let* ((node (pop stack))
+             (type (treesit-node-type node)))
+        (when (string= type "composite_literal")
+          (let ((lv (treesit-node-child-by-field-name node "body")))
+            (when lv
+              (let* ((named-kids (let (acc)
+                                   (dotimes (i (treesit-node-child-count lv t))
+                                     (push (treesit-node-child lv i t) acc))
+                                   (nreverse acc)))
+                     (ke-kids (cl-remove-if-not
+                               (lambda (c) (string= (treesit-node-type c) "keyed_element"))
+                               named-kids)))
+                (when (= (length ke-kids) 1)
+                  (push (cons node (car ke-kids)) result))))))
+        (let ((count (treesit-node-child-count node t)))
+          (dotimes (i count)
+            (push (treesit-node-child node i t) stack)))))
+    result))
+
+(defun pedregal-sugar--single-field-struct-make-ovs (lv-start value-start value-end lv-end)
+  (let ((ov1 (make-overlay lv-start value-start nil t nil))
+        (ov2 (make-overlay value-end lv-end nil t nil)))
+    (overlay-put ov1 'pedregal-sugar t)
+    (overlay-put ov1 'display "{ ")
+    (overlay-put ov1 'evaporate t)
+    (overlay-put ov2 'pedregal-sugar t)
+    (overlay-put ov2 'display " }")
+    (overlay-put ov2 'evaporate t)
+    (cons ov1 ov2)))
+
+(defun pedregal-sugar--build-single-field-struct-entry (raw)
+  (let* ((lit      (car raw))
+         (ke       (cdr raw))
+         (zs       (treesit-node-start lit))
+         (ze       (treesit-node-end lit))
+         (lv       (treesit-node-child-by-field-name lit "body"))
+         (lv-start (treesit-node-start lv))
+         (lv-end   (treesit-node-end lv))
+         (n-ke     (treesit-node-child-count ke t))
+         (val-node (when (> n-ke 0) (treesit-node-child ke (1- n-ke) t))))
+    (when val-node
+      (let* ((value-start (treesit-node-start val-node))
+             (value-end   (treesit-node-end val-node))
+             (ovs (pedregal-sugar--single-field-struct-make-ovs
+                   lv-start value-start value-end lv-end)))
+        (vector zs ze lv-start value-start value-end lv-end (car ovs) (cdr ovs))))))
+
+(defun pedregal-sugar--rehide-single-field-struct (entry)
+  (let ((ovs (pedregal-sugar--single-field-struct-make-ovs
+              (aref entry 2) (aref entry 3) (aref entry 4) (aref entry 5))))
+    (aset entry 6 (car ovs))
+    (aset entry 7 (cdr ovs))))
+
+(pedregal-sugar-register-pattern
+ (pedregal-sugar--make-pattern
+  :name         'single-field-struct
+  :entries-var  'pedregal-sugar--single-field-struct
+  :revealed-var 'pedregal-sugar--single-field-struct-revealed
+  :scan-fn      #'pedregal-sugar--scan-single-field-struct
+  :build-fn     #'pedregal-sugar--build-single-field-struct-entry
+  :ov-indices   '(6 7)
+  :rehide-fn    #'pedregal-sugar--rehide-single-field-struct))
+
 ;;; ── Pattern: iface-check ────────────────────────────────────────────────────
 ;;
 ;; Collapses:  var _ GetCourier = (*getCourierImpl)(nil)
