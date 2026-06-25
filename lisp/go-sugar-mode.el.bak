@@ -1,0 +1,522 @@
+;;; go-sugar-mode.el --- Visual sugar for idiomatic Go patterns via tree-sitter -*- lexical-binding: t; -*-
+
+(require 'treesit)
+(require 'cl-lib)
+
+(defgroup go-sugar nil
+  "Visual sugar for Go code using tree-sitter."
+  :group 'go)
+
+(defface go-sugar-throw-face
+  '((t :foreground "#858392" :slant italic))
+  "Face for the `or throw' suffix in go-sugar collapsed forms.")
+
+;;; Buffer-local state
+;;
+;; Pair entry vector layout:    [decl-start if-end ov-display ov-invis]
+;;                                0          1      2          3
+;;
+;; Builder entry vector layout: [call-start call-end suffix-start suffix-end operand-end pkg-start pkg-end ov-suffix ov-call ov-pkg]
+;;                                0          1        2            3          4            5         6        7         8       9
+;;
+;; Wrapper entry vector layout: [call-start call-end arg-text ov]
+;;                                0          1        2        3
+
+(defvar-local go-sugar--pairs nil)
+(defvar-local go-sugar--revealed nil)
+(defvar-local go-sugar--builders nil)
+(defvar-local go-sugar--builders-revealed nil)
+(defvar-local go-sugar--wrappers nil)
+(defvar-local go-sugar--wrappers-revealed nil)
+(defvar-local go-sugar--last-point nil)
+(defvar-local go-sugar--change-timer nil)
+
+;;; Tree-sitter helpers
+
+(defun go-sugar--node-text (node)
+  (treesit-node-text node t))
+
+(defun go-sugar--node-children (node)
+  (let ((count (treesit-node-child-count node t))
+        children)
+    (dotimes (i count)
+      (push (treesit-node-child node i t) children))
+    (nreverse children)))
+
+(defun go-sugar--lhs-has-err-p (lhs-node)
+  (cl-some (lambda (child)
+              (and (string= (treesit-node-type child) "identifier")
+                   (string= (go-sugar--node-text child) "err")))
+            (go-sugar--node-children lhs-node)))
+
+(defun go-sugar--if-checks-err-p (if-node)
+  (let ((cond-node (treesit-node-child-by-field-name if-node "condition")))
+    (and cond-node
+         (string= (treesit-node-type cond-node) "binary_expression")
+         (let ((left  (treesit-node-child-by-field-name cond-node "left"))
+               (right (treesit-node-child-by-field-name cond-node "right"))
+               (op    (treesit-node-child-by-field-name cond-node "operator")))
+           (and left right op
+                (string= (go-sugar--node-text left) "err")
+                (string= (go-sugar--node-text right) "nil")
+                (string= (go-sugar--node-text op) "!="))))))
+
+(defun go-sugar--if-body-is-simple-return-p (if-node)
+  "Return t if the if body contains only a single return statement."
+  (let ((body (treesit-node-child-by-field-name if-node "consequence")))
+    (when body
+      (let ((stmts (go-sugar--node-children body)))
+        (and (= (length stmts) 1)
+             (string= (treesit-node-type (car stmts)) "return_statement"))))))
+
+(defun go-sugar--lhs-nodes-without-err (lhs-node)
+  (cl-remove-if (lambda (child)
+                  (and (string= (treesit-node-type child) "identifier")
+                       (string= (go-sugar--node-text child) "err")))
+                (go-sugar--node-children lhs-node)))
+
+(defun go-sugar--scan-children (parent)
+  "Return list of (decl-node . if-node) pairs under PARENT, iteratively."
+  (let (result stack)
+    (push parent stack)
+    (while stack
+      (let* ((node     (pop stack))
+             (children (go-sugar--node-children node))
+             (len      (length children))
+             (i        0))
+        (while (< i len)
+          (let ((child (nth i children)))
+            (if (string= (treesit-node-type child) "short_var_declaration")
+                (let* ((lhs  (treesit-node-child-by-field-name child "left"))
+                       (rhs  (treesit-node-child-by-field-name child "right"))
+                       (next (nth (1+ i) children)))
+                  (when (and lhs rhs next
+                             (string= (treesit-node-type next) "if_statement")
+                             (go-sugar--lhs-has-err-p lhs)
+                             (go-sugar--if-checks-err-p next)
+                             (go-sugar--if-body-is-simple-return-p next))
+                    (push (cons child next) result)))
+              (push child stack))
+            (setq i (1+ i))))))
+    result))
+
+;;; Builder + wrapper scan (single pass)
+
+(defconst go-sugar--wrapperspb-fns
+  '("String" "Int32" "Int64" "UInt32" "UInt64" "Float" "Double" "Bool" "Bytes"))
+
+(defun go-sugar--scan-all (root)
+  "Walk ROOT once iteratively, returning (builders . wrappers)."
+  (let (builders wrappers (stack (list root)))
+    (while stack
+      (let* ((node (pop stack))
+             (type (treesit-node-type node)))
+        (when (string= type "call_expression")
+          (let ((fn (treesit-node-child-by-field-name node "function")))
+            (when (and fn (string= (treesit-node-type fn) "selector_expression"))
+              (let* ((operand (treesit-node-child-by-field-name fn "operand"))
+                     (field   (treesit-node-child-by-field-name fn "field"))
+                     (fn-text (when field   (go-sugar--node-text field)))
+                     (op-text (when operand (go-sugar--node-text operand))))
+                (cond
+                 ((and (string= fn-text "Build")
+                       operand
+                       (string= (treesit-node-type operand) "composite_literal"))
+                  (let* ((type-node (treesit-node-child-by-field-name operand "type"))
+                         (type-text (when type-node (go-sugar--node-text type-node))))
+                    (when (and type-text (string-suffix-p "_builder" type-text))
+                      (push node builders))))
+                 ((and op-text fn-text
+                       (or (and (string= op-text "wrapperspb")
+                                (member fn-text go-sugar--wrapperspb-fns))
+                           (and (string= op-text "ptr")
+                                (string= fn-text "To"))))
+                  (let* ((args      (treesit-node-child-by-field-name node "arguments"))
+                         (arg-nodes (when args (go-sugar--node-children args))))
+                    (when (= (length arg-nodes) 1)
+                      (push (cons node (car arg-nodes)) wrappers)))))))))
+        (let ((count (treesit-node-child-count node t)))
+          (dotimes (i count)
+            (push (treesit-node-child node i t) stack)))))
+    (cons builders wrappers)))
+
+;;; Builder overlays
+
+(defun go-sugar--make-invisible-overlay (start end)
+  (let ((ov (make-overlay start end nil t nil)))
+    (overlay-put ov 'go-sugar t)
+    (overlay-put ov 'invisible 'go-sugar)
+    (overlay-put ov 'evaporate t)
+    ov))
+
+(defun go-sugar--make-builder-overlays (suffix-start suffix-end operand-end call-end pkg-start pkg-end)
+  "Create builder overlays. Returns (ov-suffix ov-call ov-pkg)."
+  (list (go-sugar--make-invisible-overlay suffix-start suffix-end)
+        (go-sugar--make-invisible-overlay operand-end call-end)
+        (when pkg-start (go-sugar--make-invisible-overlay pkg-start pkg-end))))
+
+(defun go-sugar--build-builder-and-wrapper-cache ()
+  ;; Delete old overlays
+  (dolist (entry go-sugar--builders)
+    (dolist (ov (list (aref entry 7) (aref entry 8) (aref entry 9)))
+      (when (and ov (overlay-buffer ov)) (delete-overlay ov))))
+  (setq go-sugar--builders nil go-sugar--builders-revealed nil)
+  (dolist (entry go-sugar--wrappers)
+    (let ((ov (aref entry 3)))
+      (when (and ov (overlay-buffer ov)) (delete-overlay ov))))
+  (setq go-sugar--wrappers nil go-sugar--wrappers-revealed nil)
+  (when (and (treesit-available-p) (treesit-language-available-p 'go))
+    (let* ((result   (go-sugar--scan-all (treesit-buffer-root-node)))
+           (builders (car result))
+           (wrappers (cdr result)))
+      (setq go-sugar--builders
+            (delq nil
+                  (mapcar (lambda (node)
+                            (let* ((fn        (treesit-node-child-by-field-name node "function"))
+                                   (operand   (treesit-node-child-by-field-name fn "operand"))
+                                   (type-node (treesit-node-child-by-field-name operand "type")))
+                              (when type-node
+                                (let* ((qualified    (string= (treesit-node-type type-node) "qualified_type"))
+                                       (name-node    (if qualified
+                                                         (treesit-node-child-by-field-name type-node "name")
+                                                       type-node))
+                                       (suffix-end   (treesit-node-end (or name-node type-node)))
+                                       (suffix-start (- suffix-end 8))
+                                       (operand-end  (treesit-node-end operand))
+                                       (call-end     (treesit-node-end node))
+                                       (pkg-start    (when qualified (treesit-node-start type-node)))
+                                       (pkg-end      (when qualified (treesit-node-start name-node)))
+                                       (ovs          (go-sugar--make-builder-overlays
+                                                      suffix-start suffix-end operand-end call-end
+                                                      pkg-start pkg-end)))
+                                  ;; [call-start call-end suffix-start suffix-end operand-end pkg-start pkg-end ov-suffix ov-call ov-pkg]
+                                  ;;   0          1        2            3          4            5         6        7         8       9
+                                  (vector (treesit-node-start node) call-end
+                                          suffix-start suffix-end operand-end
+                                          pkg-start pkg-end
+                                          (nth 0 ovs) (nth 1 ovs) (nth 2 ovs))))))
+                          builders)))
+      (setq go-sugar--wrappers
+            (mapcar (lambda (pair)
+                      (let* ((call     (car pair))
+                             (arg      (cdr pair))
+                             (cs       (treesit-node-start call))
+                             (ce       (treesit-node-end call))
+                             (arg-text (buffer-substring (treesit-node-start arg)
+                                                         (treesit-node-end arg)))
+                             (ov (make-overlay cs ce nil t nil)))
+                        (overlay-put ov 'go-sugar t)
+                        (overlay-put ov 'display arg-text)
+                        (overlay-put ov 'evaporate t)
+                        ;; [call-start call-end arg-text ov]
+                        ;;   0          1        2        3
+                        (vector cs ce arg-text ov)))
+                    wrappers)))))
+
+(defun go-sugar--point-in-builder-p (pos)
+  (cl-find-if (lambda (e) (and (>= pos (aref e 0)) (< pos (aref e 1))))
+              go-sugar--builders))
+
+(defun go-sugar--reveal-builder (entry)
+  (dolist (ov (list (aref entry 7) (aref entry 8) (aref entry 9)))
+    (when (and ov (overlay-buffer ov)) (delete-overlay ov)))
+  (aset entry 7 nil)
+  (aset entry 8 nil)
+  (aset entry 9 nil)
+  (push (cons (aref entry 0) (aref entry 1)) go-sugar--builders-revealed))
+
+(defun go-sugar--rehide-builders ()
+  (let ((pos (point)) still-revealed)
+    (dolist (range go-sugar--builders-revealed)
+      (if (and (>= pos (car range)) (< pos (cdr range)))
+          (push range still-revealed)
+        (let ((entry (cl-find-if (lambda (e)
+                                   (and (= (aref e 0) (car range))
+                                        (= (aref e 1) (cdr range))))
+                                 go-sugar--builders)))
+          (when entry
+            (let ((ovs (go-sugar--make-builder-overlays
+                        (aref entry 2) (aref entry 3)
+                        (aref entry 4) (aref entry 1)
+                        (aref entry 5) (aref entry 6))))
+              (aset entry 7 (nth 0 ovs))
+              (aset entry 8 (nth 1 ovs))
+              (aset entry 9 (nth 2 ovs)))))))
+    (setq go-sugar--builders-revealed still-revealed)))
+
+;;; Wrapper reveal/rehide
+
+(defun go-sugar--point-in-wrapper-p (pos)
+  (cl-find-if (lambda (e) (and (>= pos (aref e 0)) (< pos (aref e 1))))
+              go-sugar--wrappers))
+
+(defun go-sugar--reveal-wrapper (entry)
+  (let ((ov (aref entry 3)))
+    (when (and ov (overlay-buffer ov)) (delete-overlay ov)))
+  (aset entry 3 nil)
+  (push (cons (aref entry 0) (aref entry 1)) go-sugar--wrappers-revealed))
+
+(defun go-sugar--rehide-wrappers ()
+  (let ((pos (point)) still-revealed)
+    (dolist (range go-sugar--wrappers-revealed)
+      (if (and (>= pos (car range)) (< pos (cdr range)))
+          (push range still-revealed)
+        (let ((entry (cl-find-if (lambda (e)
+                                   (and (= (aref e 0) (car range))
+                                        (= (aref e 1) (cdr range))))
+                                 go-sugar--wrappers)))
+          (when entry
+            (let ((ov (make-overlay (aref entry 0) (aref entry 1) nil t nil)))
+              (overlay-put ov 'go-sugar t)
+              (overlay-put ov 'display (aref entry 2))
+              (overlay-put ov 'evaporate t)
+              (aset entry 3 ov))))))
+    (setq go-sugar--wrappers-revealed still-revealed)))
+
+;;; Err-pair overlays
+
+(defun go-sugar--build-replacement (decl-node)
+  (let* ((lhs       (treesit-node-child-by-field-name decl-node "left"))
+         (rhs       (treesit-node-child-by-field-name decl-node "right"))
+         (lhs-nodes (go-sugar--lhs-nodes-without-err lhs))
+         (lhs-str   (when lhs-nodes
+                      (mapconcat
+                       (lambda (n)
+                         (propertize (go-sugar--node-text n)
+                                     'face 'font-lock-variable-name-face))
+                       lhs-nodes
+                       (propertize ", " 'face 'default))))
+         (rhs-str   (buffer-substring-no-properties
+                     (treesit-node-start rhs)
+                     (treesit-node-end rhs)))
+         (assign    (propertize " := " 'face 'default))
+         (throw-str (propertize " or throw" 'face 'go-sugar-throw-face)))
+    (if lhs-str
+        (concat lhs-str assign rhs-str throw-str)
+      (concat rhs-str throw-str))))
+
+(defun go-sugar--create-pair-overlays (decl-node if-node)
+  "Returns (ov-display . ov-invisible)."
+  (let* ((decl-start  (treesit-node-start decl-node))
+         (decl-end    (treesit-node-end decl-node))
+         (if-end      (treesit-node-end if-node))
+         (replacement (go-sugar--build-replacement decl-node))
+         (ov-a (make-overlay decl-start decl-end nil t nil))
+         (ov-b (make-overlay decl-end if-end nil t nil)))
+    (overlay-put ov-a 'go-sugar t)
+    (overlay-put ov-a 'display replacement)
+    (overlay-put ov-a 'evaporate t)
+    (overlay-put ov-b 'go-sugar t)
+    (overlay-put ov-b 'invisible 'go-sugar)
+    (overlay-put ov-b 'evaporate t)
+    (cons ov-a ov-b)))
+
+(defun go-sugar--delete-pair-overlays (entry)
+  (let ((ov-a (aref entry 2))
+        (ov-b (aref entry 3)))
+    (when (and ov-a (overlay-buffer ov-a)) (delete-overlay ov-a))
+    (when (and ov-b (overlay-buffer ov-b)) (delete-overlay ov-b))))
+
+;;; Cache management
+
+(defun go-sugar--clear-all ()
+  (dolist (entry go-sugar--pairs)
+    (go-sugar--delete-pair-overlays entry))
+  (setq go-sugar--pairs nil go-sugar--revealed nil)
+  (dolist (entry go-sugar--builders)
+    (dolist (ov (list (aref entry 7) (aref entry 8) (aref entry 9)))
+      (when (and ov (overlay-buffer ov)) (delete-overlay ov))))
+  (setq go-sugar--builders nil go-sugar--builders-revealed nil)
+  (dolist (entry go-sugar--wrappers)
+    (let ((ov (aref entry 3)))
+      (when (and ov (overlay-buffer ov)) (delete-overlay ov))))
+  (setq go-sugar--wrappers nil go-sugar--wrappers-revealed nil))
+
+(defun go-sugar--build-cache ()
+  "Scan entire buffer and build go-sugar--pairs."
+  (go-sugar--clear-all)
+  (when (and (treesit-available-p) (treesit-language-available-p 'go))
+    (let ((pairs (go-sugar--scan-children (treesit-buffer-root-node))))
+      (setq go-sugar--pairs
+            (mapcar (lambda (pair)
+                      (let* ((decl (car pair))
+                             (if-s (cdr pair))
+                             (ovs  (go-sugar--create-pair-overlays decl if-s)))
+                        ;; [decl-start if-end ov-display ov-invis]
+                        ;;   0          1      2          3
+                        (vector (treesit-node-start decl)
+                                (treesit-node-end if-s)
+                                (car ovs)
+                                (cdr ovs))))
+                    pairs)))))
+
+(defun go-sugar--invalidate-region (beg end)
+  (when (and (treesit-available-p) (treesit-language-available-p 'go))
+    (let (affected unaffected)
+      (dolist (entry go-sugar--pairs)
+        (if (and (< (aref entry 0) end) (> (aref entry 1) beg))
+            (push entry affected)
+          (push entry unaffected)))
+      (dolist (entry affected)
+        (go-sugar--delete-pair-overlays entry))
+      (let* ((root      (treesit-buffer-root-node))
+             (node      (treesit-node-descendant-for-range root beg end t))
+             (scope     (treesit-parent-until
+                         node
+                         (lambda (n)
+                           (member (treesit-node-type n)
+                                   '("block" "function_declaration"
+                                     "method_declaration" "func_literal")))))
+             (scan-root (or scope root))
+             (new-pairs (go-sugar--scan-children scan-root))
+             (new-entries
+              (mapcar (lambda (pair)
+                        (let* ((decl (car pair))
+                               (if-s (cdr pair))
+                               (ds   (treesit-node-start decl))
+                               (ie   (treesit-node-end if-s)))
+                          (unless (cl-find-if (lambda (e)
+                                                (and (= (aref e 0) ds)
+                                                     (= (aref e 1) ie)))
+                                              unaffected)
+                            (let ((ovs (go-sugar--create-pair-overlays decl if-s)))
+                              (vector ds ie (car ovs) (cdr ovs))))))
+                      new-pairs)))
+        (setq go-sugar--pairs
+              (append unaffected (delq nil new-entries)))))))
+
+;;; Reveal / re-hide on point motion
+
+(defun go-sugar--point-in-invisible-p (pos)
+  "Return pair entry whose invisible overlay contains POS, or nil."
+  (cl-find-if (lambda (entry)
+                (let ((ov-b (aref entry 3)))
+                  (and ov-b
+                       (overlay-buffer ov-b)
+                       (>= pos (overlay-start ov-b))
+                       (<  pos (overlay-end ov-b)))))
+              go-sugar--pairs))
+
+(defun go-sugar--reveal-pair (entry)
+  (let ((start (aref entry 0))
+        (end   (aref entry 1)))
+    (go-sugar--delete-pair-overlays entry)
+    (aset entry 2 nil)
+    (aset entry 3 nil)
+    (push (cons start end) go-sugar--revealed)))
+
+(defun go-sugar--rehide-revealed ()
+  "Re-create overlays for any revealed pair range that no longer contains point.
+Uses stored positions only — no tree-sitter queries."
+  (let ((pos (point)) still-revealed)
+    (dolist (range go-sugar--revealed)
+      (if (and (>= pos (car range)) (< pos (cdr range)))
+          (push range still-revealed)
+        (let ((entry (cl-find-if (lambda (e)
+                                   (and (= (aref e 0) (car range))
+                                        (= (aref e 1) (cdr range))))
+                                 go-sugar--pairs)))
+          (when entry
+            ;; Rebuild overlays from the positions stored in go-sugar--pairs.
+            ;; The pair entry stores [decl-start if-end ...] but we need the
+            ;; decl-end to split the two overlays.  We find it by scanning the
+            ;; actual buffer text for the newline that separates decl from if,
+            ;; which is cheap and avoids a tree-sitter query.
+            (let* ((decl-start (aref entry 0))
+                   (if-end     (aref entry 1))
+                   ;; The decl line ends at the first newline after decl-start
+                   (decl-end   (save-excursion
+                                 (goto-char decl-start)
+                                 (line-end-position)))
+                   ;; Re-use the text that was already rendered as the display
+                   ;; overlay — we need to get back to the decl/if nodes for
+                   ;; go-sugar--build-replacement, so use tree-sitter only here
+                   ;; (this path is cold — runs once per cursor-leave-region).
+                   (root      (treesit-buffer-root-node))
+                   (decl-node (treesit-node-descendant-for-range
+                               root decl-start decl-start t))
+                   (decl      (treesit-parent-until
+                               decl-node
+                               (lambda (n)
+                                 (string= (treesit-node-type n)
+                                          "short_var_declaration"))))
+                   (if-s      (when decl
+                                (let* ((parent   (treesit-node-parent decl))
+                                       (siblings (go-sugar--node-children parent))
+                                       (idx      (cl-position decl siblings
+                                                              :test #'treesit-node-eq)))
+                                  (when idx (nth (1+ idx) siblings))))))
+              (when (and decl if-s (go-sugar--if-checks-err-p if-s))
+                (let ((ovs (go-sugar--create-pair-overlays decl if-s)))
+                  (aset entry 2 (car ovs))
+                  (aset entry 3 (cdr ovs))))))))
+    (setq go-sugar--revealed still-revealed))))
+
+(defun go-sugar--post-command ()
+  "Reveal overlay under point; re-hide overlays point has left."
+  (unless (eq (point) go-sugar--last-point)
+    (setq go-sugar--last-point (point))
+    (let ((pos (point)))
+      ;; Pairs
+      (when go-sugar--revealed
+        (go-sugar--rehide-revealed))
+      (let ((entry (go-sugar--point-in-invisible-p pos)))
+        (when (and entry (aref entry 2))
+          (go-sugar--reveal-pair entry)))
+      ;; Builders
+      (when go-sugar--builders-revealed
+        (go-sugar--rehide-builders))
+      (let ((entry (go-sugar--point-in-builder-p pos)))
+        (when (and entry (aref entry 7))
+          (go-sugar--reveal-builder entry)))
+      ;; Wrappers
+      (when go-sugar--wrappers-revealed
+        (go-sugar--rehide-wrappers))
+      (let ((entry (go-sugar--point-in-wrapper-p pos)))
+        (when (and entry (aref entry 3))
+          (go-sugar--reveal-wrapper entry))))))
+
+;;; Change handling
+
+(defun go-sugar--on-change (beg end &rest _)
+  (when go-sugar--change-timer
+    (cancel-timer go-sugar--change-timer))
+  (setq go-sugar--change-timer
+        (run-with-idle-timer 0.3 nil
+                             (lambda (buf b e)
+                               (when (buffer-live-p buf)
+                                 (with-current-buffer buf
+                                   (go-sugar--invalidate-region b e)
+                                   (go-sugar--build-builder-and-wrapper-cache))))
+                             (current-buffer) beg end)))
+
+;;;###autoload
+(define-minor-mode go-sugar-mode
+  "Visual sugar for idiomatic Go patterns using invisible overlays."
+  :lighter " GoSugar"
+  (if go-sugar-mode
+      (progn
+        (unless (and (treesit-available-p) (treesit-language-available-p 'go))
+          (user-error "go-sugar-mode requires tree-sitter with Go grammar"))
+        (add-to-invisibility-spec '(go-sugar . nil))
+        (add-hook 'after-change-functions #'go-sugar--on-change nil t)
+        (add-hook 'post-command-hook #'go-sugar--post-command nil t)
+        (run-with-idle-timer
+         0.1 nil
+         (lambda (buf)
+           (when (buffer-live-p buf)
+             (with-current-buffer buf
+               (go-sugar--build-cache)
+               (go-sugar--build-builder-and-wrapper-cache)
+               (force-window-update buf))))
+         (current-buffer)))
+    (remove-from-invisibility-spec '(go-sugar . nil))
+    (remove-hook 'after-change-functions #'go-sugar--on-change t)
+    (remove-hook 'post-command-hook #'go-sugar--post-command t)
+    (when go-sugar--change-timer
+      (cancel-timer go-sugar--change-timer)
+      (setq go-sugar--change-timer nil))
+    (go-sugar--clear-all)))
+
+(provide 'go-sugar-mode)
+;;; go-sugar-mode.el ends here

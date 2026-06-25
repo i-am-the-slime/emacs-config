@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <path d="M200,224H56a8,8,0,0,1-8-8V40a8,8,0,0,1,8-8h96l56,56V216A8,8,0,0,1,200,224Z" fill="#D97706"/>
+  <path d="M152,32l56,56H152Z" fill="#A35504"/>
+  <!-- left brace -->
+  <path d="M80,120 Q68,120 68,132 L68,148 Q68,160 56,160 Q68,160 68,172 L68,188 Q68,200 80,200" fill="none" stroke="white" stroke-width="10" stroke-linecap="round"/>
+  <!-- right brace -->
+  <path d="M176,120 Q188,120 188,132 L188,148 Q188,160 200,160 Q188,160 188,172 L188,188 Q188,200 176,200" fill="none" stroke="white" stroke-width="10" stroke-linecap="round"/>
+  <!-- lines indicator -->
+  <line x1="100" y1="148" x2="156" y2="148" stroke="white" stroke-width="8" stroke-linecap="round"/>
+  <line x1="100" y1="168" x2="156" y2="168" stroke="white" stroke-width="8" stroke-linecap="round"/>
+</svg>

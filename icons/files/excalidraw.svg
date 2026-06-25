@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <path d="M200,224H56a8,8,0,0,1-8-8V40a8,8,0,0,1,8-8h96l56,56V216A8,8,0,0,1,200,224Z" fill="#6965DB"/>
+  <path d="M152,32l56,56H152Z" fill="#4B48B0"/>
+  <!-- pencil/sketch icon -->
+  <path d="M80,180 L100,120 L160,100 L140,160 Z" fill="none" stroke="white" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M100,120 L160,100" stroke="white" stroke-width="6"/>
+  <path d="M80,180 L72,188" stroke="white" stroke-width="10" stroke-linecap="round"/>
+</svg>
