@@ -694,6 +694,19 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
 (defvar-local pedregal-sugar--return-single nil)
 (defvar-local pedregal-sugar--return-single-revealed nil)
 
+(defun pedregal-sugar--fn-returns-only-error-p (node)
+  "Return non-nil if NODE's nearest enclosing function returns only `error'."
+  (let ((fn (treesit-parent-until
+             node
+             (lambda (n)
+               (member (treesit-node-type n)
+                       '("function_declaration" "method_declaration" "func_literal"))))))
+    (when fn
+      (let ((result (treesit-node-child-by-field-name fn "result")))
+        (and result
+             (string= (treesit-node-type result) "type_identifier")
+             (string= (pedregal-sugar--node-text result) "error"))))))
+
 (defun pedregal-sugar--scan-return-single (root)
   (let (result (stack (list root)))
     (while stack
@@ -708,25 +721,32 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
                  ;; single bare identifier: any except "err"
                  ((string= el-type "identifier")
                   (unless (string= (pedregal-sugar--node-text el) "err")
-                    (push (cons node el) result)))
-                 ;; nil literal (anonymous node — not caught by identifier branch)
+                    (let ((is-throw (pedregal-sugar--fn-returns-only-error-p node)))
+                      (push (list node el is-throw) result))))
+                 ;; nil literal
                  ((string= el-type "nil")
-                  (push (cons node el) result))
+                  (push (list node el nil) result))
                  ;; single-element expression_list
                  ((string= el-type "expression_list")
                   (let ((exprs (pedregal-sugar--expr-list-children el)))
                     (when (= (length exprs) 1)
-                      (push (cons node el) result)))))))))
+                      (let* ((inner    (car exprs))
+                             (is-throw (and (not (pedregal-sugar--nil-node-p inner))
+                                            (pedregal-sugar--fn-returns-only-error-p node))))
+                        (push (list node el is-throw) result))))))))))
         (let ((count (treesit-node-child-count node t)))
           (dotimes (i count)
             (push (treesit-node-child node i t) stack)))))
     result))
 
-(defun pedregal-sugar--return-single-make-ovs (ss kw-end val-start val-end is-nil)
-  (let ((ov-kw (make-overlay ss kw-end nil t nil))
+(defun pedregal-sugar--return-single-make-ovs (ss kw-end val-start val-end is-nil is-throw)
+  (let ((ov-kw  (make-overlay ss kw-end nil t nil))
         (ov-val (when is-nil (make-overlay val-start val-end nil t nil))))
     (overlay-put ov-kw 'pedregal-sugar t)
-    (overlay-put ov-kw 'display (propertize "↵ " 'face '(:family "TX-02" :inherit default)))
+    (overlay-put ov-kw 'display
+                 (if is-throw
+                     (propertize "throw " 'face 'pedregal-sugar-throw-face)
+                   (propertize "↵ " 'face '(:family "TX-02" :inherit default))))
     (overlay-put ov-kw 'evaporate t)
     (when ov-val
       (overlay-put ov-val 'pedregal-sugar t)
@@ -735,8 +755,9 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
     (cons ov-kw ov-val)))
 
 (defun pedregal-sugar--build-return-single-entry (raw)
-  (let* ((stmt      (car raw))
-         (el        (cdr raw))
+  (let* ((stmt      (nth 0 raw))
+         (el        (nth 1 raw))
+         (is-throw  (nth 2 raw))
          (ss        (treesit-node-start stmt))
          (se        (treesit-node-end stmt))
          (kw-end    (treesit-node-start el))
@@ -747,16 +768,18 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
                       el))
          (is-nil    (pedregal-sugar--nil-node-p inner))
          (ovs       (pedregal-sugar--return-single-make-ovs
-                     ss kw-end val-start val-end is-nil)))
-    (vector ss se kw-end val-start val-end (car ovs) (cdr ovs))))
+                     ss kw-end val-start val-end is-nil is-throw)))
+    ;; [ss se kw-end val-start val-end ov-kw ov-val is-throw]
+    (vector ss se kw-end val-start val-end (car ovs) (cdr ovs) is-throw)))
 
 (defun pedregal-sugar--rehide-return-single (entry)
   (let* ((val-start (aref entry 3))
          (val-end   (aref entry 4))
+         (is-throw  (aref entry 7))
          (is-nil    (string= (buffer-substring-no-properties val-start val-end) "nil"))
          (ovs       (pedregal-sugar--return-single-make-ovs
                      (aref entry 0) (aref entry 2)
-                     val-start val-end is-nil)))
+                     val-start val-end is-nil is-throw)))
     (aset entry 5 (car ovs))
     (aset entry 6 (cdr ovs))))
 
