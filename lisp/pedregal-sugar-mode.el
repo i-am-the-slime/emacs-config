@@ -1231,15 +1231,22 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
 
 (defun pedregal-sugar--iface-check-val-p (val)
   "Return non-nil if VAL is (*Impl)(nil) or (*Impl)(nil).Method.
-The latter form is common in Graph Runner nodes where the node struct
-is verified to implement a specific method of an interface."
-  (let ((conv (cond
-               ((string= (treesit-node-type val) "type_conversion_expression") val)
+tree-sitter parses (*Impl)(nil) as call_expression — function is a
+parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
+  (let ((call (cond
+               ((string= (treesit-node-type val) "call_expression") val)
                ((string= (treesit-node-type val) "selector_expression")
                 (treesit-node-child-by-field-name val "operand")))))
-    (when (and conv (string= (treesit-node-type conv) "type_conversion_expression"))
-      (let ((conv-type (treesit-node-child-by-field-name conv "type")))
-        (and conv-type (string= (treesit-node-type conv-type) "pointer_type"))))))
+    (when (and call (string= (treesit-node-type call) "call_expression"))
+      (let ((fn   (treesit-node-child-by-field-name call "function"))
+            (args (treesit-node-child-by-field-name call "arguments")))
+        (and fn args
+             (string= (treesit-node-type fn) "parenthesized_expression")
+             (let ((inner (car (treesit-node-children fn t))))
+               (and inner (string= (treesit-node-type inner) "unary_expression")))
+             (let ((arg-kids (treesit-node-children args t)))
+               (and (= (length arg-kids) 1)
+                    (pedregal-sugar--nil-node-p (car arg-kids)))))))))
 
 (defun pedregal-sugar--scan-iface-check (root)
   "Scan for `var _ Interface = (*Impl)(nil)' interface compliance checks."
@@ -1254,10 +1261,15 @@ is verified to implement a specific method of an interface."
                      (name  (treesit-node-child-by-field-name spec "name"))
                      (iface (treesit-node-child-by-field-name spec "type"))
                      (val   (treesit-node-child-by-field-name spec "value")))
-                (when (and name iface val
-                           (string= (pedregal-sugar--node-text name) "_")
-                           (pedregal-sugar--iface-check-val-p val))
-                  (push (cons node iface) result))))))
+                ;; var_spec value may be wrapped in expression_list
+                (let ((actual-val
+                       (if (and val (string= (treesit-node-type val) "expression_list"))
+                           (car (pedregal-sugar--node-children val))
+                         val)))
+                  (when (and name iface actual-val
+                             (string= (pedregal-sugar--node-text name) "_")
+                             (pedregal-sugar--iface-check-val-p actual-val))
+                    (push (cons node iface) result)))))))
         (let ((count (treesit-node-child-count node t)))
           (dotimes (i count)
             (push (treesit-node-child node i t) stack)))))
@@ -1869,7 +1881,7 @@ is verified to implement a specific method of an interface."
           (let* ((named-kids (let (acc)
                                (dotimes (i (treesit-node-child-count node nil))
                                  (let ((c (treesit-node-child node i nil)))
-                                   (when (treesit-node-named-p c)
+                                   (when (treesit-node-named c)
                                      (push c acc))))
                                (nreverse acc))))
             (let ((remaining named-kids))
