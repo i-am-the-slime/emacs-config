@@ -672,15 +672,8 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
     (aset entry 4 (car ovs))
     (aset entry 5 (cdr ovs))))
 
-(pedregal-sugar-register-pattern
- (pedregal-sugar--make-pattern
-  :name         'nil-suffix
-  :entries-var  'pedregal-sugar--nil-suffix
-  :revealed-var 'pedregal-sugar--nil-suffix-revealed
-  :scan-fn      #'pedregal-sugar--scan-nil-suffix
-  :build-fn     #'pedregal-sugar--build-nil-suffix-entry
-  :ov-indices   '(4 5)
-  :rehide-fn    #'pedregal-sugar--rehide-nil-suffix))
+;; nil-suffix disabled — keep nil as nil
+;; (pedregal-sugar-register-pattern ...)
 
 ;;; ── Pattern: return-single ──────────────────────────────────────────────────
 ;;
