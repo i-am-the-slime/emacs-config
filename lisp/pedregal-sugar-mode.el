@@ -1427,6 +1427,64 @@ parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
   :ov-indices   '(6 7)
   :rehide-fn    #'pedregal-sugar--rehide-hide-curlies))
 
+;;; ── Pattern: inline-body ────────────────────────────────────────────────────
+;;
+;; For single-statement if blocks, hides the \n+indent between { and the
+;; statement, pulling the body onto the same line as the condition.
+;; Works with hide-curlies which hides { and \n}:
+;;   if x {           →   if x ↵ Value(resp)
+;;       return Value(resp)
+;;   }
+;;
+;; Entry:  [zone-start zone-end gap-start gap-end ov]
+;;           0          1        2         3       4
+
+(defvar-local pedregal-sugar--inline-body nil)
+(defvar-local pedregal-sugar--inline-body-revealed nil)
+
+(defun pedregal-sugar--scan-inline-body (root)
+  (let (result (stack (list root)))
+    (while stack
+      (let* ((node (pop stack))
+             (type (treesit-node-type node)))
+        (when (string= type "if_statement")
+          (let* ((body (treesit-node-child-by-field-name node "consequence"))
+                 (alt  (treesit-node-child-by-field-name node "alternative")))
+            (when (and body (not alt)
+                       (string= (treesit-node-type body) "block")
+                       (= (treesit-node-child-count body t) 1))
+              (let* ((open-node (treesit-node-child body 0 nil))
+                     (stmt-node (treesit-node-child body 0 t))
+                     (gap-start (treesit-node-end open-node))
+                     (gap-end   (treesit-node-start stmt-node)))
+                (when (> gap-end gap-start)
+                  (push (list node gap-start gap-end) result))))))
+        (let ((count (treesit-node-child-count node t)))
+          (dotimes (i count)
+            (push (treesit-node-child node i t) stack)))))
+    result))
+
+(defun pedregal-sugar--build-inline-body-entry (raw)
+  (let* ((if-node   (nth 0 raw))
+         (gap-start (nth 1 raw))
+         (gap-end   (nth 2 raw))
+         (zs        (treesit-node-start if-node))
+         (ze        (treesit-node-end if-node)))
+    (vector zs ze gap-start gap-end (pedregal-sugar--make-invis-ov gap-start gap-end))))
+
+(defun pedregal-sugar--rehide-inline-body (entry)
+  (aset entry 4 (pedregal-sugar--make-invis-ov (aref entry 2) (aref entry 3))))
+
+(pedregal-sugar-register-pattern
+ (pedregal-sugar--make-pattern
+  :name         'inline-body
+  :entries-var  'pedregal-sugar--inline-body
+  :revealed-var 'pedregal-sugar--inline-body-revealed
+  :scan-fn      #'pedregal-sugar--scan-inline-body
+  :build-fn     #'pedregal-sugar--build-inline-body-entry
+  :ov-indices   '(4)
+  :rehide-fn    #'pedregal-sugar--rehide-inline-body))
+
 ;;; ── Pattern: call-prefix ────────────────────────────────────────────────────
 ;;
 ;; Collapses:  wevent.Add(ctx, …)   → event …
