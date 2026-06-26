@@ -1865,7 +1865,7 @@ parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
 (defun pedregal-sugar--await-in-make-ov (dot-start ze)
   (let ((ov (make-overlay dot-start ze nil t nil)))
     (overlay-put ov 'pedregal-sugar t)
-    (overlay-put ov 'display (propertize "↻" 'face 'pedregal-sugar-muted-face))
+    (overlay-put ov 'display (propertize " ↻" 'face 'pedregal-sugar-muted-face))
     (overlay-put ov 'evaporate t)
     ov))
 
