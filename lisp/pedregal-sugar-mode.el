@@ -1811,12 +1811,12 @@ parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
 
 ;;; ── Pattern: eq-nil ─────────────────────────────────────────────────────────
 ;;
-;; Collapses:  x == nil  →  x ~~nil~~
-;;   ov-op:  invisible over " == " (op-start..nil-start)
-;;   ov-nil: strikethrough face over "nil" (nil-start..nil-end)
+;; Collapses:  x == nil  →  ~~x~~
+;;   ov-x:    strikethrough face over x (x-start..x-end = op-start)
+;;   ov-rest: invisible over " == nil" (op-start..nil-end)
 ;;
-;; Entry:  [zone-start zone-end op-start nil-start nil-end ov-op ov-nil]
-;;           0          1        2        3         4       5     6
+;; Entry:  [zone-start zone-end x-start x-end nil-end ov-x ov-rest]
+;;           0          1        2       3     4       5    6
 
 (defvar-local pedregal-sugar--eq-nil nil)
 (defvar-local pedregal-sugar--eq-nil-revealed nil)
@@ -1834,36 +1834,39 @@ parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
                        (string= (pedregal-sugar--node-text op) "==")
                        (pedregal-sugar--nil-node-p right))
               (push (list node
+                          (treesit-node-start left)
                           (treesit-node-end left)
-                          (treesit-node-start right)
-                          (treesit-node-end right))
+                          (treesit-node-end node))
                     result))))
         (let ((count (treesit-node-child-count node t)))
           (dotimes (i count)
             (push (treesit-node-child node i t) stack)))))
     result))
 
-(defun pedregal-sugar--eq-nil-make-nil-ov (nil-start nil-end)
-  (let ((ov (make-overlay nil-start nil-end nil t nil)))
-    (overlay-put ov 'pedregal-sugar t)
-    (overlay-put ov 'face '(:strike-through t))
-    (overlay-put ov 'evaporate t)
-    ov))
+(defun pedregal-sugar--eq-nil-make-ovs (x-start x-end nil-end)
+  (let ((ov-x    (let ((ov (make-overlay x-start x-end nil t nil)))
+                   (overlay-put ov 'pedregal-sugar t)
+                   (overlay-put ov 'face '(:strike-through t))
+                   (overlay-put ov 'evaporate t)
+                   ov))
+        (ov-rest (pedregal-sugar--make-invis-ov x-end nil-end)))
+    (cons ov-x ov-rest)))
 
 (defun pedregal-sugar--build-eq-nil-entry (raw)
-  (let* ((node      (nth 0 raw))
-         (op-start  (nth 1 raw))
-         (nil-start (nth 2 raw))
-         (nil-end   (nth 3 raw))
-         (ss        (treesit-node-start node))
-         (se        (treesit-node-end node))
-         (ov-op  (pedregal-sugar--make-invis-ov op-start nil-start))
-         (ov-nil (pedregal-sugar--eq-nil-make-nil-ov nil-start nil-end)))
-    (vector ss se op-start nil-start nil-end ov-op ov-nil)))
+  (let* ((node    (nth 0 raw))
+         (x-start (nth 1 raw))
+         (x-end   (nth 2 raw))
+         (nil-end (nth 3 raw))
+         (ss      (treesit-node-start node))
+         (se      (treesit-node-end node))
+         (ovs     (pedregal-sugar--eq-nil-make-ovs x-start x-end nil-end)))
+    (vector ss se x-start x-end nil-end (car ovs) (cdr ovs))))
 
 (defun pedregal-sugar--rehide-eq-nil (entry)
-  (aset entry 5 (pedregal-sugar--make-invis-ov (aref entry 2) (aref entry 3)))
-  (aset entry 6 (pedregal-sugar--eq-nil-make-nil-ov (aref entry 3) (aref entry 4))))
+  (let ((ovs (pedregal-sugar--eq-nil-make-ovs
+              (aref entry 2) (aref entry 3) (aref entry 4))))
+    (aset entry 5 (car ovs))
+    (aset entry 6 (cdr ovs))))
 
 (pedregal-sugar-register-pattern
  (pedregal-sugar--make-pattern
