@@ -8,20 +8,20 @@
 (add-to-list 'custom-theme-load-path (expand-file-name "themes/" doom-user-dir))
 (setq doom-theme 'doom-wilmersdorf)
 
-(setq doom-font              (font-spec :family "TX-02" :size 14)
-      doom-symbol-font       (font-spec :family "TX-02" :size 14)
+(setq doom-font              (font-spec :family "Berkeley Mono" :size 14)
+      doom-symbol-font       (font-spec :family "Berkeley Mono" :size 14)
       doom-variable-pitch-font (font-spec :family "Inter Variable" :size 14))
 (setq-default line-spacing 0.15)
 
 ;;; Face overrides
 (custom-set-faces!
-  ;; UI chrome — fixed 12pt TX-02
-  '(mode-line          :height 120 :family "TX-02")
-  '(mode-line-inactive :height 120 :family "TX-02")
-  '(minibuffer-prompt  :height 110 :family "TX-02")
+  ;; UI chrome — fixed 12pt Berkeley Mono
+  '(mode-line          :height 120 :family "Berkeley Mono")
+  '(mode-line-inactive :height 120 :family "Berkeley Mono")
+  '(minibuffer-prompt  :family "Berkeley Mono")
   ;; Line numbers
-  '(line-number              :height 0.75 :family "TX-02")
-  '(line-number-current-line :height 0.75 :family "TX-02")
+  '(line-number              :height 0.75 :family "Berkeley Mono")
+  '(line-number-current-line :height 0.75 :family "Berkeley Mono")
   ;; Treemacs
   '(treemacs-root-face            :height 0.93 :family "Inter Variable")
   '(treemacs-directory-face       :height 0.93 :family "Inter Variable")
@@ -30,29 +30,29 @@
   '(treemacs-git-ignored-face     :height 0.93 :family "Inter Variable")
   '(treemacs-git-untracked-face   :height 0.93 :family "Inter Variable")
   ;; Which-key — absolute height so tab-stop widths match text size
-  '(which-key-key-face                  :height 110 :family "TX-02")
-  '(which-key-command-description-face  :height 110 :family "TX-02")
-  '(which-key-group-description-face    :height 110 :family "TX-02")
-  '(which-key-separator-face            :height 110 :family "TX-02")
-  '(which-key-special-key-face          :height 110 :family "TX-02")
+  '(which-key-key-face                  :height 110 :family "Berkeley Mono")
+  '(which-key-command-description-face  :height 110 :family "Berkeley Mono")
+  '(which-key-group-description-face    :height 110 :family "Berkeley Mono")
+  '(which-key-separator-face            :height 110 :family "Berkeley Mono")
+  '(which-key-special-key-face          :height 110 :family "Berkeley Mono")
   ;; Marginalia — dim annotation text
-  '(marginalia-date          :height 140 :family "TX-02" :foreground "#858392")
-  '(marginalia-size          :height 140 :family "TX-02" :foreground "#858392")
-  '(marginalia-type          :height 140 :family "TX-02" :foreground "#858392")
-  '(marginalia-key           :height 140 :family "TX-02" :foreground "#858392")
-  '(marginalia-documentation :height 140 :family "TX-02" :foreground "#ECEBF0")
+  '(marginalia-date          :height 140 :family "Berkeley Mono" :foreground "#858392")
+  '(marginalia-size          :height 140 :family "Berkeley Mono" :foreground "#858392")
+  '(marginalia-type          :height 140 :family "Berkeley Mono" :foreground "#858392")
+  '(marginalia-key           :height 140 :family "Berkeley Mono" :foreground "#858392")
+  '(marginalia-documentation :height 140 :family "Berkeley Mono" :foreground "#ECEBF0")
   ;; Compilation / flycheck
-  '(compilation-info               :height 120 :family "TX-02")
-  '(compilation-error              :height 120 :family "TX-02")
-  '(compilation-warning            :height 120 :family "TX-02")
-  '(flycheck-error-list-filename   :height 120 :family "TX-02")
-  '(messages-buffer-face           :height 110 :family "TX-02")
+  '(compilation-info               :height 120 :family "Berkeley Mono")
+  '(compilation-error              :height 120 :family "Berkeley Mono")
+  '(compilation-warning            :height 120 :family "Berkeley Mono")
+  '(flycheck-error-list-filename   :height 120 :family "Berkeley Mono")
+  '(messages-buffer-face           :height 110 :family "Berkeley Mono")
   ;; Completion popups
   '(corfu-default        :height 0.85)
   '(company-tooltip      :height 0.85)
-  ;; Dired / solaire — keep TX-02 everywhere
-  '(dired-directory    :family "TX-02")
-  '(solaire-default-face :family "TX-02")
+  ;; Dired / solaire — keep Berkeley Mono everywhere
+  '(dired-directory    :family "Berkeley Mono")
+  '(solaire-default-face :family "Berkeley Mono")
   ;; Shadow/annotations contrast fix
   `(shadow :foreground ,(doom-color 'base6))
   '(completions-annotations :inherit nil :foreground nil)
@@ -68,17 +68,19 @@
   '(markdown-header-face-6 :height 1.0                     :family "Inter Variable")
   '(markdown-markup-face   :height 0.8))
 
-;; Minibuffer: slightly smaller text
+;; Minibuffer: consistently small text including typed y/n characters
 (add-hook 'minibuffer-setup-hook
-          (lambda () (text-scale-set -1))
+          (lambda ()
+            (setq-local line-spacing 2)
+            (text-scale-set -1))
           90)
 
-;; Dashboard: lock to TX-02
+;; Dashboard: lock to Berkeley Mono
 (add-hook '+doom-dashboard-mode-hook
           (lambda ()
             (setq-local face-remapping-alist
-                        '((default :family "TX-02")
-                          (solaire-default-face :family "TX-02")))))
+                        '((default :family "Berkeley Mono")
+                          (solaire-default-face :family "Berkeley Mono")))))
 
 ;;; Treemacs — nerd-svg-icons theme + custom folder/file icons
 
@@ -229,6 +231,7 @@
   (my/setup-treemacs-icons))
 
 ;;; Misc UI
+(pixel-scroll-precision-mode 1)
 (setq display-line-numbers-type t
       display-line-numbers-width 4)
 (add-hook 'dired-mode-hook #'dired-hide-details-mode)
@@ -240,7 +243,7 @@
   (add-hook 'which-key-init-buffer-hook
             (lambda ()
               (setq-local line-spacing 3)
-              (buffer-face-set '(:family "TX-02" :height 110 :letter-spacing -1)))))
+              (buffer-face-set '(:family "Berkeley Mono" :height 110)))))
 
 ;;; Marginalia — hide file permissions/size/date in file picker
 (after! marginalia
@@ -363,6 +366,13 @@
 (add-to-list 'major-mode-remap-alist '(go-mode . go-ts-mode))
 (setenv "GOMEMLIMIT" "16GiB")
 (add-hook 'go-ts-mode-hook (lambda () (setq tab-width 2)))
+(add-hook 'go-ts-mode-hook
+          (lambda ()
+            (hs-minor-mode 1)
+            (save-excursion
+              (goto-char (point-min))
+              (when (re-search-forward "^import\\s-*(" nil t)
+                (hs-hide-block)))))
 
 ;; Pedregal Bazel config lives in .dir-locals.el at repo root
 (setq safe-local-variable-values
@@ -395,6 +405,9 @@
 
 (defvar pedregal-lsp-progress nil
   "Latest Pedregal LSP indexing progress percentage.")
+
+(defvar pedregal-lsp-status-timer nil
+  "Timer used to poll pedregal-lsp index status while indexing.")
 
 (defvar pedregal-sombrero-icon "/Users/mark/code/pedregal-studio/assets/sombrero.svg"
   "Sombrero SVG used in the Pedregal mode-line indicator.")
@@ -493,15 +506,49 @@
     (advice-add 'eglot-handle-notification
                 :before #'pedregal--handle-progress-notification)))
 
-(defun pedregal--mark-ready-later (buffer)
-  "Mark BUFFER ready after Eglot has had a chance to finish initialization."
-  (run-at-time
-   2 nil
-   (lambda ()
-     (when (buffer-live-p buffer)
-       (with-current-buffer buffer
-         (when (and (pedregal-buffer-p) (pedregal--eglot-active-p))
-           (pedregal--set-status "ready")))))))
+(defun pedregal--status-from-index-status (status)
+  "Return mode-line text from pedregal-lsp index STATUS."
+  (let ((ready (plist-get status :ready))
+        (indexing (plist-get status :indexing))
+        (percentage (plist-get status :percentage)))
+    (cond
+     ((and ready (not (eq ready :json-false)))
+      (setq pedregal-lsp-progress nil)
+      "ready")
+     ((numberp percentage)
+      (setq pedregal-lsp-progress percentage)
+      (format "indexing %d%%" percentage))
+     ((and indexing (not (eq indexing :json-false)))
+      "indexing")
+     (t
+      "starting"))))
+
+(defun pedregal--poll-index-status ()
+  "Poll pedregal-lsp index status and update all Pedregal mode lines."
+  (let ((server (ignore-errors (pedregal--current-server))))
+    (if (not server)
+        (pedregal--set-status-all "starting")
+      (jsonrpc-async-request
+       server
+       :workspace/executeCommand
+       `(:command "pedregal.indexStatus" :arguments [])
+       :success-fn
+       (lambda (status)
+         (let ((mode-line-status (pedregal--status-from-index-status status)))
+           (pedregal--set-status-all mode-line-status)
+           (when (string= mode-line-status "ready")
+             (when (timerp pedregal-lsp-status-timer)
+               (cancel-timer pedregal-lsp-status-timer)
+               (setq pedregal-lsp-status-timer nil)))))
+       :error-fn
+       (lambda (_error)
+         (pedregal--set-status-all "indexing"))))))
+
+(defun pedregal--ensure-status-poller ()
+  "Start polling pedregal-lsp index status."
+  (unless (timerp pedregal-lsp-status-timer)
+    (setq pedregal-lsp-status-timer
+          (run-at-time 0 0.5 #'pedregal--poll-index-status))))
 
 (defun pedregal--start-eglot (&optional quiet)
   "Start pedregal-lsp for the current Pedregal buffer.
@@ -514,7 +561,8 @@ When QUIET is non-nil, skip user-facing startup errors."
         (unless quiet
           (user-error "pedregal-lsp is not executable: %s" pedregal-lsp-binary))
       (require 'eglot)
-      (pedregal--set-status (if (pedregal--eglot-active-p) "ready" "starting"))
+      (pedregal--set-status (if (pedregal--eglot-active-p) "indexing" "starting"))
+      (pedregal--ensure-status-poller)
       (unless (pedregal--eglot-active-p)
         (unless quiet
           (message "Starting Pedregal LSP for %s" (file-relative-name buffer-file-name pedregal-repo-root)))
@@ -525,7 +573,6 @@ When QUIET is non-nil, skip user-facing startup errors."
           (eglot-ensure)
           (unless (ignore-errors (eglot-current-server))
             (eglot modes (project-current) 'eglot-lsp-server (list pedregal-lsp-binary) nil))))
-      (pedregal--mark-ready-later (current-buffer))
       ;; Make Pedregal/Eglot the first xref backend in this buffer. Keep lsp-mode
       ;; backends such as gopls as fallbacks where they are active.
       (add-hook 'xref-backend-functions #'eglot-xref-backend nil t)
@@ -543,8 +590,9 @@ When QUIET is non-nil, skip user-facing startup errors."
   (unless (pedregal--eglot-active-p)
     (pedregal--start-eglot nil))
   (pedregal--set-status "indexing")
+  (pedregal--ensure-status-poller)
   (eglot-execute-command (eglot-current-server) "pedregal.reindex" [])
-  (pedregal--mark-ready-later (current-buffer)))
+  (pedregal--poll-index-status))
 
 (defun pedregal--file-path-from-uri (uri)
   "Return a local file path for file URI."
@@ -657,6 +705,42 @@ When QUIET is non-nil, skip user-facing startup errors."
   (seq-find (lambda (graph)
               (string= (plist-get graph :name) name))
             graphs))
+
+(defun pedregal--graph-in-file-p (graph path)
+  "Return non-nil if GRAPH is located in PATH."
+  (let ((uri (plist-get graph :uri)))
+    (and uri
+         (string= (file-truename (pedregal--file-path-from-uri uri))
+                  (file-truename path)))))
+
+(defun pedregal--render-graph-button (graph)
+  "Render an inline start button for GRAPH at its LSP location."
+  (let* ((line (or (plist-get graph :line) 0))
+         (name (or (plist-get graph :name) "graph")))
+    (save-excursion
+      (goto-char (point-min))
+      (forward-line line)
+      (let* ((start (line-beginning-position))
+             (anchor (if (bobp) start (1- start)))
+             (label (format " ▶ Start %s " name))
+             (ov (make-overlay anchor
+                               (min (point-max) (1+ anchor))
+                               nil
+                               t
+                               nil))
+             (text (propertize label
+                               'face '(:inherit link :weight bold)
+                               'mouse-face 'highlight
+                               'help-echo "Start this Pedregal graph locally"))
+             (button (make-text-button
+                      text nil
+                      'action #'pedregal--button-start-graph
+                      'follow-link t
+                      'pedregal-graph graph
+                      'pedregal-overlay ov)))
+        (overlay-put ov 'after-string (concat button "\n"))
+        (push ov pedregal-graph-button-overlays)
+        ov))))
 
 (defun pedregal--button-start-graph (button)
   "Start the graph stored on BUTTON."
@@ -775,38 +859,10 @@ When QUIET is non-nil, skip user-facing startup errors."
             (pedregal-graph-buttons-ensure 3)
             (when (called-interactively-p 'interactive)
               (message "Pedregal graph index is not ready yet; retrying button refresh")))
-        (save-excursion
-          (goto-char (point-min))
-          (while (re-search-forward
-                  "gr\\.Graph\\[[^]]+\\](\\s-*[\n[:space:]]*\"\\([^\"]+\\)\""
-                  nil t)
-            (let* ((name (match-string-no-properties 1))
-                   (line (1- (line-number-at-pos nil t)))
-                   (graph (or (pedregal--graph-by-name graphs name)
-                              (pedregal--graph-at-line graphs buffer-file-name line))))
-              (when graph
-                (let* ((start (line-beginning-position))
-                       (anchor (if (bobp) start (1- start)))
-                       (label (format " ▶ Start %s "
-                                      (or (plist-get graph :name) "graph")))
-                       (ov (make-overlay anchor
-                                         (min (point-max) (1+ anchor))
-                                         nil
-                                         t
-                                         nil))
-                       (text (propertize label
-                                         'face '(:inherit link :weight bold)
-                                         'mouse-face 'highlight
-                                         'help-echo "Start this Pedregal graph locally"))
-                       (button (make-text-button
-                                text nil
-                                'action #'pedregal--button-start-graph
-                                'follow-link t
-                                'pedregal-graph graph
-                                'pedregal-overlay ov)))
-                  (overlay-put ov 'after-string (concat button "\n"))
-                  (push ov pedregal-graph-button-overlays)
-                  (setq found (1+ found)))))))
+        (dolist (graph graphs)
+          (when (pedregal--graph-in-file-p graph buffer-file-name)
+            (pedregal--render-graph-button graph)
+            (setq found (1+ found))))
         (when (called-interactively-p 'interactive)
           (message "Pedregal graph buttons: %d in %s"
                    found
@@ -841,9 +897,10 @@ When QUIET is non-nil, skip user-facing startup errors."
 
 (defun pedregal--running-graph-label (graph)
   "Return completion label for running GRAPH."
-  (format "%s  %s  %s"
+  (format "%s  %s  %s  %s"
           (plist-get graph :graph_id)
           (or (plist-get graph :server_address) "?")
+          (or (plist-get graph :status) "?")
           (or (plist-get graph :bazel_target) "")))
 
 (defun pedregal--graph-id (graph)
@@ -1510,3 +1567,11 @@ When QUIET is non-nil, skip user-facing startup errors."
 
 ;;; Org
 (setq org-directory "~/org/")
+
+;;; PureScript / Alexandrite
+(with-eval-after-load 'eglot
+  (add-to-list 'eglot-server-programs
+               '(purescript-mode . ("purescript-alexandrite" "--stdio" "--diagnostics-on-change"))))
+(add-hook 'purescript-mode-hook #'eglot-ensure)
+(add-hook 'purescript-mode-hook (lambda ()
+  (setq-local eglot-send-changes-idle-time 0.05)))

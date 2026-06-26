@@ -110,20 +110,26 @@ FACTOR 1.0 = original color, 0.0 = indistinguishable from background."
           (root     (treesit-buffer-root-node 'go)))
       (set ev (delq nil (mapcar build-fn (funcall scan-fn root)))))))
 
-(defun pedregal-sugar--process-pattern (pos p)
+(defun pedregal-sugar--in-range-p (pos end zone-start zone-end)
+  "Return non-nil if [POS, END) overlaps [ZONE-START, ZONE-END)."
+  (and (< pos zone-end) (> end zone-start)))
+
+(defun pedregal-sugar--process-pattern (pos p &optional sel-end)
   "Reveal/rehide for pattern P at buffer position POS.
+When SEL-END is non-nil, reveal all entries overlapping [POS, SEL-END).
 Hot path — only integer comparisons and overlay slot reads."
   (let* ((ev       (pedregal-sugar-pattern-entries-var p))
          (rv       (pedregal-sugar-pattern-revealed-var p))
          (oi       (pedregal-sugar-pattern-ov-indices p))
          (rehide   (pedregal-sugar-pattern-rehide-fn p))
          (entries  (symbol-value ev))
-         (revealed (symbol-value rv)))
-    ;; Rehide entries whose zone point has left
+         (revealed (symbol-value rv))
+         (rend     (or sel-end (1+ pos))))
+    ;; Rehide entries whose zone the cursor/selection has left
     (when revealed
       (let (still)
         (dolist (range revealed)
-          (if (and (>= pos (car range)) (< pos (cdr range)))
+          (if (pedregal-sugar--in-range-p pos rend (car range) (cdr range))
               (push range still)
             (let ((entry (cl-find-if (lambda (e)
                                        (and (= (aref e 0) (car range))
@@ -131,11 +137,10 @@ Hot path — only integer comparisons and overlay slot reads."
                                      entries)))
               (when entry (funcall rehide entry)))))
         (set rv still)))
-    ;; Reveal entry under point if currently hidden
-    (let ((entry (cl-find-if (lambda (e)
-                               (and (>= pos (aref e 0)) (< pos (aref e 1))))
-                             entries)))
-      (when (and entry (pedregal-sugar--entry-hidden-p entry oi))
+    ;; Reveal all entries overlapping cursor/selection
+    (dolist (entry entries)
+      (when (and (pedregal-sugar--in-range-p pos rend (aref entry 0) (aref entry 1))
+                 (pedregal-sugar--entry-hidden-p entry oi))
         (pedregal-sugar--clear-entry-overlays entry oi)
         (set rv (cons (cons (aref entry 0) (aref entry 1))
                       (symbol-value rv)))))))
@@ -143,17 +148,21 @@ Hot path — only integer comparisons and overlay slot reads."
 ;;; ── Buffer-local core state ─────────────────────────────────────────────────
 
 (defvar-local pedregal-sugar--last-point nil)
+(defvar-local pedregal-sugar--last-sel-end nil)
 (defvar-local pedregal-sugar--change-timer nil)
 
 ;;; ── Mode hooks ──────────────────────────────────────────────────────────────
 
 (defun pedregal-sugar--post-command ()
-  "Reveal overlay under point; rehide overlays point has left. Hot path."
-  (unless (eq (point) pedregal-sugar--last-point)
-    (setq pedregal-sugar--last-point (point))
-    (let ((pos (point)))
+  "Reveal overlay under point/selection; rehide overlays point has left. Hot path."
+  (let ((pos (point))
+        (sel-end (when (use-region-p) (region-end))))
+    (unless (and (eq pos pedregal-sugar--last-point)
+                 (eq sel-end pedregal-sugar--last-sel-end))
+      (setq pedregal-sugar--last-point   pos
+            pedregal-sugar--last-sel-end sel-end)
       (dolist (p pedregal-sugar--patterns)
-        (pedregal-sugar--process-pattern pos p)))))
+        (pedregal-sugar--process-pattern pos p sel-end)))))
 
 (defun pedregal-sugar--clear-all ()
   (dolist (p pedregal-sugar--patterns)
@@ -672,8 +681,15 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
     (aset entry 4 (car ovs))
     (aset entry 5 (cdr ovs))))
 
-;; nil-suffix disabled — keep nil as nil
-;; (pedregal-sugar-register-pattern ...)
+(pedregal-sugar-register-pattern
+ (pedregal-sugar--make-pattern
+  :name         'nil-suffix
+  :entries-var  'pedregal-sugar--nil-suffix
+  :revealed-var 'pedregal-sugar--nil-suffix-revealed
+  :scan-fn      #'pedregal-sugar--scan-nil-suffix
+  :build-fn     #'pedregal-sugar--build-nil-suffix-entry
+  :ov-indices   '(4 5)
+  :rehide-fn    #'pedregal-sugar--rehide-nil-suffix))
 
 ;;; ── Pattern: return-single ──────────────────────────────────────────────────
 ;;
