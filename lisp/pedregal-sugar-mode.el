@@ -649,7 +649,7 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
   (let ((ov-kw    (make-overlay ss kw-end nil t nil))
         (ov-nil   (make-overlay nil-start se nil t nil)))
     (overlay-put ov-kw  'pedregal-sugar t)
-    (overlay-put ov-kw  'display (propertize "📤 " 'face '(:family "TX-02" :inherit default)))
+    (overlay-put ov-kw  'display (propertize "󰁊 " 'face 'default))
     (overlay-put ov-kw  'evaporate t)
     (overlay-put ov-nil 'pedregal-sugar t)
     (overlay-put ov-nil 'display (propertize " ✓" 'face '(:family "TX-02" :inherit default)))
@@ -745,8 +745,8 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
     (overlay-put ov-kw 'pedregal-sugar t)
     (overlay-put ov-kw 'display
                  (if is-throw
-                     (propertize "throw " 'face 'pedregal-sugar-throw-face)
-                   (propertize "📤 " 'face '(:family "TX-02" :inherit default))))
+                     (propertize "󰁊 " 'face 'pedregal-sugar-throw-face)
+                   (propertize "󰁊 " 'face 'default)))
     (overlay-put ov-kw 'evaporate t)
     (when ov-val
       (overlay-put ov-val 'pedregal-sugar t)
@@ -2019,15 +2019,16 @@ parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
          (params  (when fl-node (treesit-node-child-by-field-name fl-node "parameters"))))
     (aset entry 8 (pedregal-sugar--func-literal-param-type-ovs params))))
 
-(pedregal-sugar-register-pattern
- (pedregal-sugar--make-pattern
-  :name         'func-literal
-  :entries-var  'pedregal-sugar--func-literal
-  :revealed-var 'pedregal-sugar--func-literal-revealed
-  :scan-fn      #'pedregal-sugar--scan-func-literal
-  :build-fn     #'pedregal-sugar--build-func-literal-entry
-  :ov-indices   '(6 7 8)
-  :rehide-fn    #'pedregal-sugar--rehide-func-literal))
+;; func-literal pattern disabled — uncomment to re-enable
+;; (pedregal-sugar-register-pattern
+;;  (pedregal-sugar--make-pattern
+;;   :name         'func-literal
+;;   :entries-var  'pedregal-sugar--func-literal
+;;   :revealed-var 'pedregal-sugar--func-literal-revealed
+;;   :scan-fn      #'pedregal-sugar--scan-func-literal
+;;   :build-fn     #'pedregal-sugar--build-func-literal-entry
+;;   :ov-indices   '(6 7 8)
+;;   :rehide-fn    #'pedregal-sugar--rehide-func-literal))
 
 ;;; ── Pattern: ctx-arg ────────────────────────────────────────────────────────
 ;;
