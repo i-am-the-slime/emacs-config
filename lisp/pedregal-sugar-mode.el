@@ -1743,6 +1743,294 @@ is verified to implement a specific method of an interface."
   :ov-indices   '(4)
   :rehide-fn    #'pedregal-sugar--rehide-eq-nil))
 
+;;; ── Pattern: await-in ───────────────────────────────────────────────────────
+;;
+;; Collapses:  expr.AwaitIn(scope)  →  expr↻
+;;
+;; Entry:  [zone-start zone-end dot-start ov]
+;;           0          1        2         3
+
+(defvar-local pedregal-sugar--await-in nil)
+(defvar-local pedregal-sugar--await-in-revealed nil)
+
+(defun pedregal-sugar--scan-await-in (root)
+  (let (result (stack (list root)))
+    (while stack
+      (let* ((node (pop stack))
+             (type (treesit-node-type node)))
+        (when (string= type "call_expression")
+          (let ((fn (treesit-node-child-by-field-name node "function")))
+            (when (and fn (string= (treesit-node-type fn) "selector_expression"))
+              (let ((field (treesit-node-child-by-field-name fn "field")))
+                (when (and field (string= (pedregal-sugar--node-text field) "AwaitIn"))
+                  (push node result))))))
+        (let ((count (treesit-node-child-count node t)))
+          (dotimes (i count)
+            (push (treesit-node-child node i t) stack)))))
+    result))
+
+(defun pedregal-sugar--await-in-make-ov (dot-start ze)
+  (let ((ov (make-overlay dot-start ze nil t nil)))
+    (overlay-put ov 'pedregal-sugar t)
+    (overlay-put ov 'display (propertize "↻" 'face 'pedregal-sugar-muted-face))
+    (overlay-put ov 'evaporate t)
+    ov))
+
+(defun pedregal-sugar--build-await-in-entry (node)
+  (let* ((fn        (treesit-node-child-by-field-name node "function"))
+         (operand   (treesit-node-child-by-field-name fn "operand"))
+         (zs        (treesit-node-start node))
+         (ze        (treesit-node-end node))
+         (dot-start (treesit-node-end operand)))
+    (vector zs ze dot-start (pedregal-sugar--await-in-make-ov dot-start ze))))
+
+(defun pedregal-sugar--rehide-await-in (entry)
+  (aset entry 3 (pedregal-sugar--await-in-make-ov (aref entry 2) (aref entry 1))))
+
+(pedregal-sugar-register-pattern
+ (pedregal-sugar--make-pattern
+  :name         'await-in
+  :entries-var  'pedregal-sugar--await-in
+  :revealed-var 'pedregal-sugar--await-in-revealed
+  :scan-fn      #'pedregal-sugar--scan-await-in
+  :build-fn     #'pedregal-sugar--build-await-in-entry
+  :ov-indices   '(3)
+  :rehide-fn    #'pedregal-sugar--rehide-await-in))
+
+;;; ── Pattern: func-literal ───────────────────────────────────────────────────
+;;
+;; Collapses:  func(...)  →  λ(...)   (anonymous functions only)
+;;
+;; Entry:  [zone-start zone-end func-end ov]
+;;           0          1        2       3
+
+(defvar-local pedregal-sugar--func-literal nil)
+(defvar-local pedregal-sugar--func-literal-revealed nil)
+
+(defun pedregal-sugar--scan-func-literal (root)
+  (let (result (stack (list root)))
+    (while stack
+      (let* ((node (pop stack))
+             (type (treesit-node-type node)))
+        (when (string= type "func_literal")
+          (push node result))
+        (let ((count (treesit-node-child-count node t)))
+          (dotimes (i count)
+            (push (treesit-node-child node i t) stack)))))
+    result))
+
+(defun pedregal-sugar--func-literal-make-ov (ss func-end)
+  (let ((ov (make-overlay ss func-end nil t nil)))
+    (overlay-put ov 'pedregal-sugar t)
+    (overlay-put ov 'display (propertize "λ" 'face 'font-lock-keyword-face))
+    (overlay-put ov 'evaporate t)
+    ov))
+
+(defun pedregal-sugar--build-func-literal-entry (node)
+  (let* ((ss       (treesit-node-start node))
+         (se       (treesit-node-end node))
+         (kw       (treesit-node-child node 0 nil))
+         (func-end (treesit-node-end kw)))
+    (vector ss se func-end (pedregal-sugar--func-literal-make-ov ss func-end))))
+
+(defun pedregal-sugar--rehide-func-literal (entry)
+  (aset entry 3 (pedregal-sugar--func-literal-make-ov (aref entry 0) (aref entry 2))))
+
+(pedregal-sugar-register-pattern
+ (pedregal-sugar--make-pattern
+  :name         'func-literal
+  :entries-var  'pedregal-sugar--func-literal
+  :revealed-var 'pedregal-sugar--func-literal-revealed
+  :scan-fn      #'pedregal-sugar--scan-func-literal
+  :build-fn     #'pedregal-sugar--build-func-literal-entry
+  :ov-indices   '(3)
+  :rehide-fn    #'pedregal-sugar--rehide-func-literal))
+
+;;; ── Pattern: ctx-arg ────────────────────────────────────────────────────────
+;;
+;; Hides `ctx' wherever it appears as a function argument:
+;;   f(ctx, a, b)  →  f(a, b)
+;;   f(ctx)        →  f()
+;;
+;; Zone is the argument_list so any cursor position in the args reveals it.
+;;
+;; Entry:  [zone-start zone-end ctx-start hide-end ov]
+;;           0          1        2         3        4
+
+(defvar-local pedregal-sugar--ctx-arg nil)
+(defvar-local pedregal-sugar--ctx-arg-revealed nil)
+
+(defun pedregal-sugar--scan-ctx-arg (root)
+  (let (result (stack (list root)))
+    (while stack
+      (let* ((node (pop stack))
+             (type (treesit-node-type node)))
+        (when (string= type "argument_list")
+          (let* ((named-kids (let (acc)
+                               (dotimes (i (treesit-node-child-count node nil))
+                                 (let ((c (treesit-node-child node i nil)))
+                                   (when (treesit-node-named-p c)
+                                     (push c acc))))
+                               (nreverse acc))))
+            (let ((remaining named-kids))
+              (while remaining
+                (let ((kid (car remaining)))
+                  (when (and (string= (treesit-node-type kid) "identifier")
+                             (string= (pedregal-sugar--node-text kid) "ctx"))
+                    (let* ((next     (cadr remaining))
+                           (hide-end (if next
+                                         (treesit-node-start next)
+                                       (treesit-node-end kid))))
+                      (push (list node kid hide-end) result))))
+                (setq remaining (cdr remaining))))))
+        (let ((count (treesit-node-child-count node t)))
+          (dotimes (i count)
+            (push (treesit-node-child node i t) stack)))))
+    result))
+
+(defun pedregal-sugar--build-ctx-arg-entry (raw)
+  (let* ((al        (nth 0 raw))
+         (ctx-node  (nth 1 raw))
+         (hide-end  (nth 2 raw))
+         (zs        (treesit-node-start al))
+         (ze        (treesit-node-end al))
+         (ctx-start (treesit-node-start ctx-node)))
+    (vector zs ze ctx-start hide-end (pedregal-sugar--make-invis-ov ctx-start hide-end))))
+
+(defun pedregal-sugar--rehide-ctx-arg (entry)
+  (aset entry 4 (pedregal-sugar--make-invis-ov (aref entry 2) (aref entry 3))))
+
+(pedregal-sugar-register-pattern
+ (pedregal-sugar--make-pattern
+  :name         'ctx-arg
+  :entries-var  'pedregal-sugar--ctx-arg
+  :revealed-var 'pedregal-sugar--ctx-arg-revealed
+  :scan-fn      #'pedregal-sugar--scan-ctx-arg
+  :build-fn     #'pedregal-sugar--build-ctx-arg-entry
+  :ov-indices   '(4)
+  :rehide-fn    #'pedregal-sugar--rehide-ctx-arg))
+
+;;; ── Pattern: ne-nil ─────────────────────────────────────────────────────────
+;;
+;; Collapses:  x != nil  →  x   (hides " != nil", mirrors eq-nil)
+;;
+;; Entry:  [zone-start zone-end op-start nil-end ov]
+;;           0          1        2        3       4
+
+(defvar-local pedregal-sugar--ne-nil nil)
+(defvar-local pedregal-sugar--ne-nil-revealed nil)
+
+(defun pedregal-sugar--scan-ne-nil (root)
+  (let (result (stack (list root)))
+    (while stack
+      (let* ((node (pop stack))
+             (type (treesit-node-type node)))
+        (when (string= type "binary_expression")
+          (let* ((op    (treesit-node-child-by-field-name node "operator"))
+                 (left  (treesit-node-child-by-field-name node "left"))
+                 (right (treesit-node-child-by-field-name node "right")))
+            (when (and op left right
+                       (string= (pedregal-sugar--node-text op) "!="))
+              (cond
+               ((pedregal-sugar--nil-node-p right)
+                (push (cons (treesit-node-end left) (treesit-node-end node)) result))
+               ((pedregal-sugar--nil-node-p left)
+                (push (cons (treesit-node-end right) (treesit-node-end node)) result))))))
+        (let ((count (treesit-node-child-count node t)))
+          (dotimes (i count)
+            (push (treesit-node-child node i t) stack)))))
+    result))
+
+(defun pedregal-sugar--build-ne-nil-entry (raw)
+  (let* ((op-start (car raw))
+         (nil-end  (cdr raw))
+         (ov       (pedregal-sugar--make-invis-ov op-start nil-end)))
+    (vector op-start nil-end op-start nil-end ov)))
+
+(defun pedregal-sugar--rehide-ne-nil (entry)
+  (aset entry 4 (pedregal-sugar--make-invis-ov (aref entry 2) (aref entry 3))))
+
+(pedregal-sugar-register-pattern
+ (pedregal-sugar--make-pattern
+  :name         'ne-nil
+  :entries-var  'pedregal-sugar--ne-nil
+  :revealed-var 'pedregal-sugar--ne-nil-revealed
+  :scan-fn      #'pedregal-sugar--scan-ne-nil
+  :build-fn     #'pedregal-sugar--build-ne-nil-entry
+  :ov-indices   '(4)
+  :rehide-fn    #'pedregal-sugar--rehide-ne-nil))
+
+;;; ── Pattern: make-slice ─────────────────────────────────────────────────────
+;;
+;; Collapses:  make([]T, 0)     →  []T{}
+;;             make([]T, 0, n)  →  []T{}
+;;
+;; ov1: invisible  make-start..slice-start   hides "make("
+;; ov2: display{}  slice-end..call-end       hides ", 0)" or ", 0, n)", shows "{}"
+;;
+;; Entry:  [zone-start zone-end make-start slice-start slice-end ov1 ov2]
+;;           0          1        2          3           4         5   6
+
+(defvar-local pedregal-sugar--make-slice nil)
+(defvar-local pedregal-sugar--make-slice-revealed nil)
+
+(defun pedregal-sugar--scan-make-slice (root)
+  (let (result (stack (list root)))
+    (while stack
+      (let* ((node (pop stack))
+             (type (treesit-node-type node)))
+        (when (string= type "call_expression")
+          (let ((fn (treesit-node-child-by-field-name node "function")))
+            (when (and fn
+                       (string= (treesit-node-type fn) "identifier")
+                       (string= (pedregal-sugar--node-text fn) "make"))
+              (let* ((args     (treesit-node-child-by-field-name node "arguments"))
+                     (arg-kids (when args (pedregal-sugar--node-children args))))
+                (when (and (>= (length arg-kids) 2)
+                           (string= (treesit-node-type (car arg-kids)) "slice_type")
+                           (string= (pedregal-sugar--node-text (cadr arg-kids)) "0"))
+                  (push (cons node (car arg-kids)) result))))))
+        (let ((count (treesit-node-child-count node t)))
+          (dotimes (i count)
+            (push (treesit-node-child node i t) stack)))))
+    result))
+
+(defun pedregal-sugar--make-slice-make-ovs (make-start slice-start slice-end call-end)
+  (let ((ov1 (pedregal-sugar--make-invis-ov make-start slice-start))
+        (ov2 (make-overlay slice-end call-end nil t nil)))
+    (overlay-put ov2 'pedregal-sugar t)
+    (overlay-put ov2 'display "{}")
+    (overlay-put ov2 'evaporate t)
+    (cons ov1 ov2)))
+
+(defun pedregal-sugar--build-make-slice-entry (raw)
+  (let* ((call        (car raw))
+         (slice-node  (cdr raw))
+         (fn          (treesit-node-child-by-field-name call "function"))
+         (zs          (treesit-node-start call))
+         (ze          (treesit-node-end call))
+         (make-start  (treesit-node-start fn))
+         (slice-start (treesit-node-start slice-node))
+         (slice-end   (treesit-node-end slice-node))
+         (ovs (pedregal-sugar--make-slice-make-ovs make-start slice-start slice-end ze)))
+    (vector zs ze make-start slice-start slice-end (car ovs) (cdr ovs))))
+
+(defun pedregal-sugar--rehide-make-slice (entry)
+  (let ((ovs (pedregal-sugar--make-slice-make-ovs
+              (aref entry 2) (aref entry 3) (aref entry 4) (aref entry 1))))
+    (aset entry 5 (car ovs))
+    (aset entry 6 (cdr ovs))))
+
+(pedregal-sugar-register-pattern
+ (pedregal-sugar--make-pattern
+  :name         'make-slice
+  :entries-var  'pedregal-sugar--make-slice
+  :revealed-var 'pedregal-sugar--make-slice-revealed
+  :scan-fn      #'pedregal-sugar--scan-make-slice
+  :build-fn     #'pedregal-sugar--build-make-slice-entry
+  :ov-indices   '(5 6)
+  :rehide-fn    #'pedregal-sugar--rehide-make-slice))
+
 (pedregal-sugar--reset-faces)
 
 ;; On reload, forcibly nil all entry caches so stale vectors from a prior schema
