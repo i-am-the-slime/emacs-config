@@ -946,6 +946,87 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
   :ov-indices   '(3)
   :rehide-fn    #'pedregal-sugar--rehide-pkg-qualifier))
 
+;;; ── Pattern: expr-qualifier ─────────────────────────────────────────────────
+;;
+;; Hides the `pkg.' prefix on package-qualified expression references:
+;;   return future.Suspendable  →  return Suspendable
+;;   future.MergeAll(...)       →  MergeAll(...)
+;;
+;; Only fires when the operand matches an imported package name in this file,
+;; so `resp.CourierID' and `n.getProfile' are left untouched.
+;;
+;; Entry:  [zone-start zone-end field-start ov]
+;;           0          1        2           3
+
+(defvar-local pedregal-sugar--expr-qualifier nil)
+(defvar-local pedregal-sugar--expr-qualifier-revealed nil)
+
+(defun pedregal-sugar--collect-imported-packages (root)
+  "Return a hash-table of package names imported in ROOT's file."
+  (let ((pkgs (make-hash-table :test 'equal))
+        (stack (list root)))
+    (while stack
+      (let* ((node (pop stack))
+             (type (treesit-node-type node)))
+        (when (string= type "import_spec")
+          (let ((name-node (treesit-node-child-by-field-name node "name"))
+                (path-node (treesit-node-child-by-field-name node "path")))
+            (when path-node
+              (let* ((raw     (pedregal-sugar--node-text path-node))
+                     (path    (string-trim raw "\"" "\""))
+                     (segment (car (last (split-string path "/")))))
+                (cond
+                 ;; explicit alias (but not _ or .)
+                 ((and name-node
+                       (not (member (pedregal-sugar--node-text name-node) '("_" "."))))
+                  (puthash (pedregal-sugar--node-text name-node) t pkgs))
+                 ;; no alias — use last path segment
+                 ((not name-node)
+                  (puthash segment t pkgs)))))))
+        (let ((count (treesit-node-child-count node t)))
+          (dotimes (i count)
+            (push (treesit-node-child node i t) stack)))))
+    pkgs))
+
+(defun pedregal-sugar--scan-expr-qualifier (root)
+  (let ((imports (pedregal-sugar--collect-imported-packages root))
+        result (stack (list root)))
+    (while stack
+      (let* ((node (pop stack))
+             (type (treesit-node-type node)))
+        (when (string= type "selector_expression")
+          (let* ((operand (treesit-node-child-by-field-name node "operand"))
+                 (field   (treesit-node-child-by-field-name node "field")))
+            (when (and operand field
+                       (string= (treesit-node-type operand) "identifier")
+                       (gethash (pedregal-sugar--node-text operand) imports))
+              (push node result))))
+        (let ((count (treesit-node-child-count node t)))
+          (dotimes (i count)
+            (push (treesit-node-child node i t) stack)))))
+    result))
+
+(defun pedregal-sugar--build-expr-qualifier-entry (node)
+  (let* ((ss          (treesit-node-start node))
+         (se          (treesit-node-end node))
+         (field-node  (treesit-node-child-by-field-name node "field"))
+         (field-start (treesit-node-start field-node))
+         (ov          (pedregal-sugar--make-invis-ov ss field-start)))
+    (vector ss se field-start ov)))
+
+(defun pedregal-sugar--rehide-expr-qualifier (entry)
+  (aset entry 3 (pedregal-sugar--make-invis-ov (aref entry 0) (aref entry 2))))
+
+(pedregal-sugar-register-pattern
+ (pedregal-sugar--make-pattern
+  :name         'expr-qualifier
+  :entries-var  'pedregal-sugar--expr-qualifier
+  :revealed-var 'pedregal-sugar--expr-qualifier-revealed
+  :scan-fn      #'pedregal-sugar--scan-expr-qualifier
+  :build-fn     #'pedregal-sugar--build-expr-qualifier-entry
+  :ov-indices   '(3)
+  :rehide-fn    #'pedregal-sugar--rehide-expr-qualifier))
+
 ;;; ── Pattern: generic-args ───────────────────────────────────────────────────
 ;;
 ;; Collapses:  [T]      → ~    (any type_arguments on a generic_type)
