@@ -649,7 +649,7 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
   (let ((ov-kw    (make-overlay ss kw-end nil t nil))
         (ov-nil   (make-overlay nil-start se nil t nil)))
     (overlay-put ov-kw  'pedregal-sugar t)
-    (overlay-put ov-kw  'display (propertize "󰁊 " 'face 'default))
+    (overlay-put ov-kw  'display (propertize "return " 'face 'font-lock-keyword-face))
     (overlay-put ov-kw  'evaporate t)
     (overlay-put ov-nil 'pedregal-sugar t)
     (overlay-put ov-nil 'display (propertize " ✓" 'face '(:family "TX-02" :inherit default)))
@@ -744,9 +744,7 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
         (ov-val (when is-nil (make-overlay val-start val-end nil t nil))))
     (overlay-put ov-kw 'pedregal-sugar t)
     (overlay-put ov-kw 'display
-                 (if is-throw
-                     (propertize "󰁊 " 'face 'pedregal-sugar-throw-face)
-                   (propertize "󰁊 " 'face 'default)))
+                 (propertize "return " 'face 'font-lock-keyword-face))
     (overlay-put ov-kw 'evaporate t)
     (when ov-val
       (overlay-put ov-val 'pedregal-sugar t)
