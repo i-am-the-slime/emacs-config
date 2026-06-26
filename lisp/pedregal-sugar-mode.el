@@ -1464,16 +1464,23 @@ parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
             (push (treesit-node-child node i t) stack)))))
     result))
 
+(defun pedregal-sugar--inline-body-make-ov (gap-start gap-end)
+  (let ((ov (make-overlay gap-start gap-end nil t nil)))
+    (overlay-put ov 'pedregal-sugar t)
+    (overlay-put ov 'display " ")
+    (overlay-put ov 'evaporate t)
+    ov))
+
 (defun pedregal-sugar--build-inline-body-entry (raw)
   (let* ((if-node   (nth 0 raw))
          (gap-start (nth 1 raw))
          (gap-end   (nth 2 raw))
          (zs        (treesit-node-start if-node))
          (ze        (treesit-node-end if-node)))
-    (vector zs ze gap-start gap-end (pedregal-sugar--make-invis-ov gap-start gap-end))))
+    (vector zs ze gap-start gap-end (pedregal-sugar--inline-body-make-ov gap-start gap-end))))
 
 (defun pedregal-sugar--rehide-inline-body (entry)
-  (aset entry 4 (pedregal-sugar--make-invis-ov (aref entry 2) (aref entry 3))))
+  (aset entry 4 (pedregal-sugar--inline-body-make-ov (aref entry 2) (aref entry 3))))
 
 (pedregal-sugar-register-pattern
  (pedregal-sugar--make-pattern
