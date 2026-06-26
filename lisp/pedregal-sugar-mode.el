@@ -1811,10 +1811,12 @@ parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
 
 ;;; ── Pattern: eq-nil ─────────────────────────────────────────────────────────
 ;;
-;; Collapses:  x == nil  →  x   (hides " == nil")
+;; Collapses:  x == nil  →  x ~~nil~~
+;;   ov-op:  invisible over " == " (op-start..nil-start)
+;;   ov-nil: strikethrough face over "nil" (nil-start..nil-end)
 ;;
-;; Entry:  [zone-start zone-end op-start nil-end ov]
-;;           0          1        2        3       4
+;; Entry:  [zone-start zone-end op-start nil-start nil-end ov-op ov-nil]
+;;           0          1        2        3         4       5     6
 
 (defvar-local pedregal-sugar--eq-nil nil)
 (defvar-local pedregal-sugar--eq-nil-revealed nil)
@@ -1829,25 +1831,39 @@ parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
                  (left  (treesit-node-child-by-field-name node "left"))
                  (right (treesit-node-child-by-field-name node "right")))
             (when (and op left right
-                       (string= (pedregal-sugar--node-text op) "=="))
-              (cond
-               ((pedregal-sugar--nil-node-p right)
-                (push (cons (treesit-node-end left) (treesit-node-end node)) result))
-               ((pedregal-sugar--nil-node-p left)
-                (push (cons (treesit-node-end right) (treesit-node-end node)) result))))))
+                       (string= (pedregal-sugar--node-text op) "==")
+                       (pedregal-sugar--nil-node-p right))
+              (push (list node
+                          (treesit-node-end left)
+                          (treesit-node-start right)
+                          (treesit-node-end right))
+                    result))))
         (let ((count (treesit-node-child-count node t)))
           (dotimes (i count)
             (push (treesit-node-child node i t) stack)))))
     result))
 
+(defun pedregal-sugar--eq-nil-make-nil-ov (nil-start nil-end)
+  (let ((ov (make-overlay nil-start nil-end nil t nil)))
+    (overlay-put ov 'pedregal-sugar t)
+    (overlay-put ov 'face '(:strike-through t))
+    (overlay-put ov 'evaporate t)
+    ov))
+
 (defun pedregal-sugar--build-eq-nil-entry (raw)
-  (let* ((op-start (car raw))
-         (nil-end  (cdr raw))
-         (ov       (pedregal-sugar--make-invis-ov op-start nil-end)))
-    (vector op-start nil-end op-start nil-end ov)))
+  (let* ((node      (nth 0 raw))
+         (op-start  (nth 1 raw))
+         (nil-start (nth 2 raw))
+         (nil-end   (nth 3 raw))
+         (ss        (treesit-node-start node))
+         (se        (treesit-node-end node))
+         (ov-op  (pedregal-sugar--make-invis-ov op-start nil-start))
+         (ov-nil (pedregal-sugar--eq-nil-make-nil-ov nil-start nil-end)))
+    (vector ss se op-start nil-start nil-end ov-op ov-nil)))
 
 (defun pedregal-sugar--rehide-eq-nil (entry)
-  (aset entry 4 (pedregal-sugar--make-invis-ov (aref entry 2) (aref entry 3))))
+  (aset entry 5 (pedregal-sugar--make-invis-ov (aref entry 2) (aref entry 3)))
+  (aset entry 6 (pedregal-sugar--eq-nil-make-nil-ov (aref entry 3) (aref entry 4))))
 
 (pedregal-sugar-register-pattern
  (pedregal-sugar--make-pattern
@@ -1856,7 +1872,7 @@ parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
   :revealed-var 'pedregal-sugar--eq-nil-revealed
   :scan-fn      #'pedregal-sugar--scan-eq-nil
   :build-fn     #'pedregal-sugar--build-eq-nil-entry
-  :ov-indices   '(4)
+  :ov-indices   '(5 6)
   :rehide-fn    #'pedregal-sugar--rehide-eq-nil))
 
 ;;; ── Pattern: await-in ───────────────────────────────────────────────────────
@@ -1888,7 +1904,7 @@ parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
 (defun pedregal-sugar--await-in-make-ov (dot-start ze)
   (let ((ov (make-overlay dot-start ze nil t nil)))
     (overlay-put ov 'pedregal-sugar t)
-    (overlay-put ov 'display (propertize " ↻" 'face 'pedregal-sugar-muted-face))
+    (overlay-put ov 'display (propertize " 󱫍" 'face 'pedregal-sugar-muted-face))
     (overlay-put ov 'evaporate t)
     ov))
 
@@ -1935,22 +1951,70 @@ parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
             (push (treesit-node-child node i t) stack)))))
     result))
 
-(defun pedregal-sugar--func-literal-make-ov (ss func-end)
-  (let ((ov (make-overlay ss func-end nil t nil)))
-    (overlay-put ov 'pedregal-sugar t)
-    (overlay-put ov 'display (propertize "λ" 'face 'font-lock-keyword-face))
-    (overlay-put ov 'evaporate t)
-    ov))
+;; Entry:  [zone-start zone-end func-start func-end gap-start gap-end ov-func ov-gap param-type-ovs]
+;;           0          1        2          3         4          5        6       7      8
+;; gap-start/end are nil when no result type; ov-gap and param-type-ovs may be nil/empty.
+
+(defun pedregal-sugar--func-literal-make-ovs (func-start func-end gap-start gap-end)
+  (let ((ov-func (pedregal-sugar--make-invis-ov func-start func-end))
+        (ov-gap  (when (and gap-start gap-end (< gap-start gap-end))
+                   (let ((ov (make-overlay gap-start gap-end nil t nil)))
+                     (overlay-put ov 'pedregal-sugar t)
+                     (overlay-put ov 'display " -> ")
+                     (overlay-put ov 'evaporate t)
+                     ov))))
+    (cons ov-func ov-gap)))
+
+(defun pedregal-sugar--func-literal-param-type-ovs (params)
+  "Return invisible overlays hiding each ` type' in PARAMS' parameter_declarations."
+  (let (ovs)
+    (when params
+      (let ((count (treesit-node-child-count params nil)))
+        (dotimes (i count)
+          (let ((pd (treesit-node-child params i nil)))
+            (when (and pd (string= (treesit-node-type pd) "parameter_declaration"))
+              (let* ((type-node  (treesit-node-child-by-field-name pd "type"))
+                     ;; All named children that end before the type starts are name ids
+                     (type-start (when type-node (treesit-node-start type-node)))
+                     (names      (when type-node
+                                   (seq-filter
+                                    (lambda (c) (< (treesit-node-end c) type-start))
+                                    (pedregal-sugar--node-children pd)))))
+                (when (and type-node names)
+                  ;; Hide " TypeName" — the space before type-start through type-end
+                  (push (pedregal-sugar--make-invis-ov
+                         (1- type-start)
+                         (treesit-node-end type-node))
+                        ovs))))))))
+    (nreverse ovs)))
 
 (defun pedregal-sugar--build-func-literal-entry (node)
-  (let* ((ss       (treesit-node-start node))
-         (se       (treesit-node-end node))
-         (kw       (treesit-node-child node 0 nil))
-         (func-end (treesit-node-end kw)))
-    (vector ss se func-end (pedregal-sugar--func-literal-make-ov ss func-end))))
+  (let* ((ss         (treesit-node-start node))
+         (se         (treesit-node-end node))
+         (kw         (treesit-node-child node 0 nil))
+         (func-start (treesit-node-start kw))
+         (func-end   (treesit-node-end kw))
+         (params     (treesit-node-child-by-field-name node "parameters"))
+         (result     (treesit-node-child-by-field-name node "result"))
+         (gap-start  (when (and params result) (treesit-node-end params)))
+         (gap-end    (when (and params result) (treesit-node-start result)))
+         (ovs        (pedregal-sugar--func-literal-make-ovs
+                      func-start func-end gap-start gap-end))
+         (pt-ovs     (pedregal-sugar--func-literal-param-type-ovs params)))
+    (vector ss se func-start func-end gap-start gap-end (car ovs) (cdr ovs) pt-ovs)))
 
 (defun pedregal-sugar--rehide-func-literal (entry)
-  (aset entry 3 (pedregal-sugar--func-literal-make-ov (aref entry 0) (aref entry 2))))
+  (let ((ovs (pedregal-sugar--func-literal-make-ovs
+              (aref entry 2) (aref entry 3) (aref entry 4) (aref entry 5))))
+    (aset entry 6 (car ovs))
+    (aset entry 7 (cdr ovs)))
+  ;; Re-find the func_literal node by walking up from the func keyword position
+  (let* ((kw-node (treesit-node-at (aref entry 2) 'go))
+         (fl-node (treesit-parent-until kw-node
+                                        (lambda (n)
+                                          (string= (treesit-node-type n) "func_literal"))))
+         (params  (when fl-node (treesit-node-child-by-field-name fl-node "parameters"))))
+    (aset entry 8 (pedregal-sugar--func-literal-param-type-ovs params))))
 
 (pedregal-sugar-register-pattern
  (pedregal-sugar--make-pattern
@@ -1959,7 +2023,7 @@ parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
   :revealed-var 'pedregal-sugar--func-literal-revealed
   :scan-fn      #'pedregal-sugar--scan-func-literal
   :build-fn     #'pedregal-sugar--build-func-literal-entry
-  :ov-indices   '(3)
+  :ov-indices   '(6 7 8)
   :rehide-fn    #'pedregal-sugar--rehide-func-literal))
 
 ;;; ── Pattern: ctx-arg ────────────────────────────────────────────────────────
