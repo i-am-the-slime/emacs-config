@@ -768,15 +768,16 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
          (is-nil    (string= (buffer-substring-no-properties val-start val-end) "nil")))
     (aset entry 4 (pedregal-sugar--return-single-make-ov val-start val-end is-nil))))
 
-(pedregal-sugar-register-pattern
- (pedregal-sugar--make-pattern
-  :name         'return-single
-  :entries-var  'pedregal-sugar--return-single
-  :revealed-var 'pedregal-sugar--return-single-revealed
-  :scan-fn      #'pedregal-sugar--scan-return-single
-  :build-fn     #'pedregal-sugar--build-return-single-entry
-  :ov-indices   '(4)
-  :rehide-fn    #'pedregal-sugar--rehide-return-single))
+;; return-single disabled — no keyword or nil transformations
+;; (pedregal-sugar-register-pattern
+;;  (pedregal-sugar--make-pattern
+;;   :name         'return-single
+;;   :entries-var  'pedregal-sugar--return-single
+;;   :revealed-var 'pedregal-sugar--return-single-revealed
+;;   :scan-fn      #'pedregal-sugar--scan-return-single
+;;   :build-fn     #'pedregal-sugar--build-return-single-entry
+;;   :ov-indices   '(4)
+;;   :rehide-fn    #'pedregal-sugar--rehide-return-single))
 
 ;;; ── Pattern: bail ───────────────────────────────────────────────────────────
 ;;
