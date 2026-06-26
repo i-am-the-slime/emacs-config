@@ -739,47 +739,34 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
             (push (treesit-node-child node i t) stack)))))
     result))
 
-(defun pedregal-sugar--return-single-make-ovs (ss kw-end val-start val-end is-nil is-throw)
-  (let ((ov-kw  (make-overlay ss kw-end nil t nil))
-        (ov-val (when is-nil (make-overlay val-start val-end nil t nil))))
-    (overlay-put ov-kw 'pedregal-sugar t)
-    (overlay-put ov-kw 'display
-                 (propertize "return " 'face 'font-lock-keyword-face))
-    (overlay-put ov-kw 'evaporate t)
-    (when ov-val
-      (overlay-put ov-val 'pedregal-sugar t)
-      (overlay-put ov-val 'display (propertize "∅" 'face '(:family "TX-02" :inherit default)))
-      (overlay-put ov-val 'evaporate t))
-    (cons ov-kw ov-val)))
+(defun pedregal-sugar--return-single-make-ov (val-start val-end is-nil)
+  (when is-nil
+    (let ((ov (make-overlay val-start val-end nil t nil)))
+      (overlay-put ov 'pedregal-sugar t)
+      (overlay-put ov 'display (propertize "∅" 'face 'font-lock-constant-face))
+      (overlay-put ov 'evaporate t)
+      ov)))
 
 (defun pedregal-sugar--build-return-single-entry (raw)
   (let* ((stmt      (nth 0 raw))
          (el        (nth 1 raw))
-         (is-throw  (nth 2 raw))
          (ss        (treesit-node-start stmt))
          (se        (treesit-node-end stmt))
-         (kw-end    (treesit-node-start el))
          (val-start (treesit-node-start el))
          (val-end   (treesit-node-end el))
          (inner     (if (string= (treesit-node-type el) "expression_list")
                         (car (pedregal-sugar--expr-list-children el))
                       el))
          (is-nil    (pedregal-sugar--nil-node-p inner))
-         (ovs       (pedregal-sugar--return-single-make-ovs
-                     ss kw-end val-start val-end is-nil is-throw)))
-    ;; [ss se kw-end val-start val-end ov-kw ov-val is-throw]
-    (vector ss se kw-end val-start val-end (car ovs) (cdr ovs) is-throw)))
+         (ov        (pedregal-sugar--return-single-make-ov val-start val-end is-nil)))
+    ;; [ss se val-start val-end ov]
+    (vector ss se val-start val-end ov)))
 
 (defun pedregal-sugar--rehide-return-single (entry)
-  (let* ((val-start (aref entry 3))
-         (val-end   (aref entry 4))
-         (is-throw  (aref entry 7))
-         (is-nil    (string= (buffer-substring-no-properties val-start val-end) "nil"))
-         (ovs       (pedregal-sugar--return-single-make-ovs
-                     (aref entry 0) (aref entry 2)
-                     val-start val-end is-nil is-throw)))
-    (aset entry 5 (car ovs))
-    (aset entry 6 (cdr ovs))))
+  (let* ((val-start (aref entry 2))
+         (val-end   (aref entry 3))
+         (is-nil    (string= (buffer-substring-no-properties val-start val-end) "nil")))
+    (aset entry 4 (pedregal-sugar--return-single-make-ov val-start val-end is-nil))))
 
 (pedregal-sugar-register-pattern
  (pedregal-sugar--make-pattern
@@ -788,7 +775,7 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
   :revealed-var 'pedregal-sugar--return-single-revealed
   :scan-fn      #'pedregal-sugar--scan-return-single
   :build-fn     #'pedregal-sugar--build-return-single-entry
-  :ov-indices   '(5 6)
+  :ov-indices   '(4)
   :rehide-fn    #'pedregal-sugar--rehide-return-single))
 
 ;;; ── Pattern: bail ───────────────────────────────────────────────────────────
