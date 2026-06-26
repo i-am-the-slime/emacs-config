@@ -1148,6 +1148,18 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
 (defvar-local pedregal-sugar--iface-check nil)
 (defvar-local pedregal-sugar--iface-check-revealed nil)
 
+(defun pedregal-sugar--iface-check-val-p (val)
+  "Return non-nil if VAL is (*Impl)(nil) or (*Impl)(nil).Method.
+The latter form is common in Graph Runner nodes where the node struct
+is verified to implement a specific method of an interface."
+  (let ((conv (cond
+               ((string= (treesit-node-type val) "type_conversion_expression") val)
+               ((string= (treesit-node-type val) "selector_expression")
+                (treesit-node-child-by-field-name val "operand")))))
+    (when (and conv (string= (treesit-node-type conv) "type_conversion_expression"))
+      (let ((conv-type (treesit-node-child-by-field-name conv "type")))
+        (and conv-type (string= (treesit-node-type conv-type) "pointer_type"))))))
+
 (defun pedregal-sugar--scan-iface-check (root)
   "Scan for `var _ Interface = (*Impl)(nil)' interface compliance checks."
   (let (result (stack (list root)))
@@ -1163,11 +1175,8 @@ For `err := rhs()' returns range of `err := ' (up to start of RHS)."
                      (val   (treesit-node-child-by-field-name spec "value")))
                 (when (and name iface val
                            (string= (pedregal-sugar--node-text name) "_")
-                           (string= (treesit-node-type val) "type_conversion_expression"))
-                  (let ((conv-type (treesit-node-child-by-field-name val "type")))
-                    (when (and conv-type
-                               (string= (treesit-node-type conv-type) "pointer_type"))
-                      (push (cons node iface) result))))))))
+                           (pedregal-sugar--iface-check-val-p val))
+                  (push (cons node iface) result))))))
         (let ((count (treesit-node-child-count node t)))
           (dotimes (i count)
             (push (treesit-node-child node i t) stack)))))
