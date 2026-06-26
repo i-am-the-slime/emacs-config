@@ -1248,6 +1248,19 @@ parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
                (and (= (length arg-kids) 1)
                     (pedregal-sugar--nil-node-p (car arg-kids)))))))))
 
+(defun pedregal-sugar--iface-check-impl-name (actual-val)
+  "Extract the impl type name from (*Impl)(nil) or (*Impl)(nil).Method."
+  (let ((call (cond
+               ((string= (treesit-node-type actual-val) "call_expression") actual-val)
+               ((string= (treesit-node-type actual-val) "selector_expression")
+                (treesit-node-child-by-field-name actual-val "operand")))))
+    (when call
+      (let* ((fn    (treesit-node-child-by-field-name call "function"))
+             (inner (when fn (car (treesit-node-children fn t)))))
+        (when (and inner (string= (treesit-node-type inner) "unary_expression"))
+          (let ((operand (treesit-node-child-by-field-name inner "operand")))
+            (when operand (pedregal-sugar--node-text operand))))))))
+
 (defun pedregal-sugar--scan-iface-check (root)
   "Scan for `var _ Interface = (*Impl)(nil)' interface compliance checks."
   (let (result (stack (list root)))
@@ -1261,7 +1274,6 @@ parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
                      (name  (treesit-node-child-by-field-name spec "name"))
                      (iface (treesit-node-child-by-field-name spec "type"))
                      (val   (treesit-node-child-by-field-name spec "value")))
-                ;; var_spec value may be wrapped in expression_list
                 (let ((actual-val
                        (if (and val (string= (treesit-node-type val) "expression_list"))
                            (car (pedregal-sugar--node-children val))
@@ -1269,23 +1281,27 @@ parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
                   (when (and name iface actual-val
                              (string= (pedregal-sugar--node-text name) "_")
                              (pedregal-sugar--iface-check-val-p actual-val))
-                    (push (cons node iface) result)))))))
+                    (push (list node iface (pedregal-sugar--iface-check-impl-name actual-val))
+                          result)))))))
         (let ((count (treesit-node-child-count node t)))
           (dotimes (i count)
             (push (treesit-node-child node i t) stack)))))
     result))
 
-(defun pedregal-sugar--iface-check-make-display (iface-text)
-  (concat "_ " iface-text
+(defun pedregal-sugar--iface-check-make-display (iface-text impl-name)
+  (concat (propertize (or impl-name "_") 'face 'font-lock-type-face)
+          " implements "
+          (propertize iface-text 'face 'font-lock-type-face)
           (propertize " ✓" 'face '(:family "TX-02" :inherit default))))
 
 (defun pedregal-sugar--build-iface-check-entry (raw)
-  (let* ((decl       (car raw))
-         (iface-node (cdr raw))
+  (let* ((decl       (nth 0 raw))
+         (iface-node (nth 1 raw))
+         (impl-name  (nth 2 raw))
          (ss         (treesit-node-start decl))
          (se         (treesit-node-end decl))
          (disp       (pedregal-sugar--iface-check-make-display
-                      (pedregal-sugar--node-text iface-node)))
+                      (pedregal-sugar--node-text iface-node) impl-name))
          (ov         (make-overlay ss se nil t nil)))
     (overlay-put ov 'pedregal-sugar t)
     (overlay-put ov 'display disp)
