@@ -1578,10 +1578,11 @@ When QUIET is non-nil, skip user-facing startup errors."
 (add-to-list 'load-path "/Users/mark/code/org-markgraf")
 (require 'org-markgraf)
 (org-markgraf-setup)
-(setq org-markgraf-inline-preview-width 900
+(setq org-markgraf-inline-preview-width 720
       org-markgraf-inline-preview-height 360
       org-markgraf-inline-preview-show-controls nil
-      org-markgraf-inline-preview-show-titles nil)
+      org-markgraf-inline-preview-show-titles nil
+      org-markgraf-preview-font-family "Ilisarniq, -apple-system, BlinkMacSystemFont, system-ui, sans-serif")
 (after! org
   (map! :map org-mode-map
         :localleader
