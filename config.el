@@ -58,15 +58,18 @@
   '(completions-annotations :inherit nil :foreground nil)
   '(file-name-shadow        :inherit nil :foreground nil))
 
-;; Markdown headings — Inter Variable
+;; Markdown source typography
 (custom-set-faces!
-  '(markdown-header-face-1 :height 1.75 :weight extra-bold :family "Inter Variable")
-  '(markdown-header-face-2 :height 1.45 :weight bold       :family "Inter Variable")
-  '(markdown-header-face-3 :height 1.25 :weight semi-bold  :family "Inter Variable")
-  '(markdown-header-face-4 :height 1.1  :weight semi-bold  :family "Inter Variable")
-  '(markdown-header-face-5 :height 1.05                    :family "Inter Variable")
-  '(markdown-header-face-6 :height 1.0                     :family "Inter Variable")
-  '(markdown-markup-face   :height 0.8))
+  '(markdown-header-face-1 :height 1.75 :weight extra-bold :family "Tiempos Fine")
+  '(markdown-header-face-2 :height 1.45 :weight bold       :family "Tiempos Fine")
+  '(markdown-header-face-3 :height 1.25 :weight semi-bold  :family "Tiempos Fine")
+  '(markdown-header-face-4 :height 1.1  :weight semi-bold  :family "Tiempos Fine")
+  '(markdown-header-face-5 :height 1.05                    :family "Tiempos Fine")
+  '(markdown-header-face-6 :height 1.0                     :family "Tiempos Fine")
+  '(markdown-code-face        :family "Berkeley Mono" :background "#1f1b18")
+  '(markdown-inline-code-face :family "Berkeley Mono" :background "#1f1b18")
+  '(markdown-pre-face         :family "Berkeley Mono" :background "#1f1b18")
+  '(markdown-markup-face      :height 0.8))
 
 ;; Minibuffer: consistently small text including typed y/n characters
 (add-hook 'minibuffer-setup-hook
@@ -236,7 +239,10 @@
       display-line-numbers-width 4)
 (add-hook 'dired-mode-hook #'dired-hide-details-mode)
 (add-to-list 'auto-mode-alist '("\\.mdx\\'" . markdown-mode))
+(load! "lisp/mdx-xwidget-preview")
 (add-hook 'markdown-mode-hook #'markdown-toggle-markup-hiding)
+(add-hook 'markdown-mode-hook #'mdx-xwidget-preview-mode)
+(add-hook 'gfm-mode-hook #'mdx-xwidget-preview-mode)
 
 ;;; Which-key — force monospace in the popup buffer so column padding math is correct
 (after! which-key
@@ -1567,6 +1573,19 @@ When QUIET is non-nil, skip user-facing startup errors."
 
 ;;; Org
 (setq org-directory "~/org/")
+
+;;; Markgraf Org previews
+(add-to-list 'load-path "/Users/mark/code/org-markgraf")
+(require 'org-markgraf)
+(org-markgraf-setup)
+(setq org-markgraf-inline-preview-width 900
+      org-markgraf-inline-preview-height 520)
+(after! org
+  (map! :map org-mode-map
+        :localleader
+        :desc "Preview Markgraf inline" "m p" #'org-markgraf-preview-inline-at-point
+        :desc "Clear Markgraf preview" "m c" #'org-markgraf-clear-inline-preview-at-point
+        :desc "Clear Markgraf previews" "m C" #'org-markgraf-clear-inline-previews))
 
 ;;; PureScript / Alexandrite
 (with-eval-after-load 'eglot

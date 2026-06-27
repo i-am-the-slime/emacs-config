@@ -58,12 +58,13 @@
 
 (package! nerd-svg-icons
   :recipe (:host github :repo "liushihao456/nerd-svg-icons"
-           :files ("*.el" "data/*.el" "svg"))
+           :files ("*.el" "data" "svg"))
   :pin "be5f0555a00e342636f3b37a5f50dc950dd5b2bb")
 
 
 (package! nerd-icons-completion)
 (package! protobuf-mode)
+(package! valign)
 
 (package! xwidget-webkit-vimium
   :recipe (:host github :repo "jadestrong/xwidget-webkit-vimium"))
