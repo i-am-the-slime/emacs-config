@@ -1584,7 +1584,9 @@ When QUIET is non-nil, skip user-facing startup errors."
 (after! org
   (map! :map org-mode-map
         :localleader
-        :desc "Preview Markgraf inline" "p" #'org-markgraf-preview-inline-at-point
+        :desc "Preview Markgraf side" "p" #'org-markgraf-preview-side-at-point
+        :desc "Preview Markgraf inline" "i" #'org-markgraf-preview-inline-at-point
+        :desc "Close Markgraf side preview" "q" #'org-markgraf-close-side-preview
         :desc "Clear Markgraf preview" "c" #'org-markgraf-clear-inline-preview-at-point
         :desc "Clear Markgraf previews" "C" #'org-markgraf-clear-inline-previews
         :desc "Refresh Markgraf buttons" "r" #'org-markgraf-refresh-preview-buttons))
