@@ -1580,7 +1580,8 @@ When QUIET is non-nil, skip user-facing startup errors."
 (org-markgraf-setup)
 (setq org-markgraf-inline-preview-width 900
       org-markgraf-inline-preview-height 360
-      org-markgraf-inline-preview-show-controls nil)
+      org-markgraf-inline-preview-show-controls nil
+      org-markgraf-inline-preview-show-titles nil)
 (after! org
   (map! :map org-mode-map
         :localleader
