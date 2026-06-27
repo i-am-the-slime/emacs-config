@@ -49,8 +49,12 @@
   "When non-nil, stop the preview server when Emacs exits."
   :type 'boolean)
 
-(defcustom mdx-xwidget-preview-kill-server-on-buffer-kill t
+(defcustom mdx-xwidget-preview-kill-server-on-buffer-kill nil
   "When non-nil, stop the preview server when a preview source buffer is killed."
+  :type 'boolean)
+
+(defcustom mdx-xwidget-preview-kill-server-on-preview-kill t
+  "When non-nil, stop the preview server when the xwidget preview is killed."
   :type 'boolean)
 
 (defcustom mdx-xwidget-preview-highlight-cursor t
@@ -100,6 +104,7 @@ Set to nil to keep the theme's code-block background."
 (defvar-local mdx-xwidget-preview--live-edit-timer nil)
 (defvar-local mdx-xwidget-preview--browser-in-sync nil)
 (defvar-local mdx-xwidget-preview--source-face-remaps nil)
+(defvar-local mdx-xwidget-preview--preview-buffer nil)
 
 (defvar mdx-xwidget-preview--source-font-lock-keywords
   '((mdx-xwidget-preview--compose-source-list-marker)))
@@ -261,6 +266,25 @@ Set to nil to keep the theme's code-block background."
 
 (add-hook 'kill-emacs-hook #'mdx-xwidget-preview--stop-on-exit)
 
+(defun mdx-xwidget-preview--frame-preview-buffers (frame)
+  "Return preview buffers shown in FRAME."
+  (seq-uniq
+   (seq-keep (lambda (window)
+               (let ((buffer (window-buffer window)))
+                 (when (buffer-local-value 'mdx-xwidget-preview--preview-buffer buffer)
+                   buffer)))
+             (window-list frame 'no-minibuf))))
+
+(defun mdx-xwidget-preview--delete-frame (frame)
+  "Clean up preview buffers and server when FRAME is deleted."
+  (let ((buffers (mdx-xwidget-preview--frame-preview-buffers frame)))
+    (when buffers
+      (let ((mdx-xwidget-preview-kill-server-on-preview-kill nil))
+        (mapc #'kill-buffer buffers))
+      (mdx-xwidget-preview-stop))))
+
+(add-hook 'delete-frame-functions #'mdx-xwidget-preview--delete-frame)
+
 (defun mdx-xwidget-preview-restart ()
   "Restart the configured MDX dev server."
   (interactive)
@@ -296,12 +320,14 @@ With prefix arg NEW-SESSION, open a fresh xwidget session."
           (setq-local header-line-format nil)
           (setq-local tab-line-format nil)
           (setq-local cursor-type nil)
+          (setq-local mdx-xwidget-preview--preview-buffer t)
           (when (bound-and-true-p hl-line-mode)
             (hl-line-mode -1))
           (set-window-fringes window 0 0)
           (set-window-margins window mdx-xwidget-preview-window-padding mdx-xwidget-preview-window-padding)
           (set-window-scroll-bars window nil nil nil nil)
           (rename-buffer mdx-xwidget-preview-buffer-name t)
+          (add-hook 'kill-buffer-hook #'mdx-xwidget-preview--kill-preview-buffer nil t)
           (force-mode-line-update))))))
 
 (defun mdx-xwidget-preview--matching-widget ()
@@ -321,7 +347,7 @@ With prefix arg NEW-SESSION, open a fresh xwidget session."
   (interactive)
   (if-let* ((widget (mdx-xwidget-preview--matching-widget)))
       (xwidget-webkit-execute-script widget "location.reload()")
-    (xwidget-webkit-browse-url mdx-xwidget-preview-url nil)))
+    (mdx-xwidget-preview-open nil)))
 
 (defun mdx-xwidget-preview-send-buffer ()
   "Send current buffer contents to the xwidget preview."
@@ -490,6 +516,11 @@ With prefix arg NEW-SESSION, open a fresh xwidget session."
         (mdx-xwidget-preview-reload)
         (run-at-time 0.2 nil #'mdx-xwidget-preview-highlight-current-line))
     (run-at-time 0.05 nil #'mdx-xwidget-preview-highlight-current-line)))
+
+(defun mdx-xwidget-preview--kill-preview-buffer ()
+  "Stop the preview server when the xwidget preview buffer is killed."
+  (when mdx-xwidget-preview-kill-server-on-preview-kill
+    (mdx-xwidget-preview-stop)))
 
 (defun mdx-xwidget-preview--kill-buffer ()
   "Clean up preview resources when the source buffer is killed."

@@ -71,6 +71,28 @@
   '(markdown-pre-face         :family "Berkeley Mono" :background "#1f1b18")
   '(markdown-markup-face      :height 0.8))
 
+(defun my/markdown-compose-list-marker (limit)
+  "Render Markdown list markers as a floral glyph when markup is hidden."
+  (when (and (bound-and-true-p markdown-hide-markup)
+             (re-search-forward "^\\([[:space:]]*\\)\\([-*+]\\)\\([[:space:]]\\)" limit t))
+    (compose-region (match-beginning 2) (match-end 2) "❧")
+    t))
+
+(defun my/markdown-refresh-list-marker-pretties (&rest _)
+  "Refresh Markdown list marker pretties."
+  (when (derived-mode-p 'markdown-mode 'gfm-mode)
+    (remove-text-properties (point-min) (point-max) '(composition nil))
+    (font-lock-flush)))
+
+(defun my/markdown-list-marker-pretties ()
+  "Use floral list markers only in markup-hiding view."
+  (font-lock-add-keywords nil '((my/markdown-compose-list-marker)) 'append)
+  (font-lock-flush))
+
+(after! markdown-mode
+  (advice-add #'markdown-toggle-markup-hiding
+              :after #'my/markdown-refresh-list-marker-pretties))
+
 ;; Minibuffer: consistently small text including typed y/n characters
 (add-hook 'minibuffer-setup-hook
           (lambda ()
@@ -240,8 +262,11 @@
 (add-hook 'dired-mode-hook #'dired-hide-details-mode)
 (add-to-list 'auto-mode-alist '("\\.mdx\\'" . markdown-mode))
 (load! "lisp/mdx-xwidget-preview")
+(setq mdx-xwidget-preview-url "http://127.0.0.1:5173/")
 (add-hook 'markdown-mode-hook #'markdown-toggle-markup-hiding)
+(add-hook 'markdown-mode-hook #'my/markdown-list-marker-pretties)
 (add-hook 'markdown-mode-hook #'mdx-xwidget-preview-mode)
+(add-hook 'gfm-mode-hook #'my/markdown-list-marker-pretties)
 (add-hook 'gfm-mode-hook #'mdx-xwidget-preview-mode)
 
 ;;; Which-key — force monospace in the popup buffer so column padding math is correct
@@ -1573,6 +1598,15 @@ When QUIET is non-nil, skip user-facing startup errors."
 
 ;;; Org
 (setq org-directory "~/org/")
+
+;;; Markgraf language server
+(define-derived-mode markgraf-mode prog-mode "Markgraf"
+  "Major mode for Markgraf source files.")
+(add-to-list 'auto-mode-alist '("\\.markgraf\\'" . markgraf-mode))
+(with-eval-after-load 'eglot
+  (add-to-list 'eglot-server-programs
+               '(markgraf-mode . ("/Users/mark/code/markgraf-language-server/bin/markgraf-language-server.js"))))
+(add-hook 'markgraf-mode-hook #'eglot-ensure)
 
 ;;; Markgraf Org previews
 (add-to-list 'load-path "/Users/mark/code/org-markgraf")
