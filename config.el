@@ -1584,9 +1584,10 @@ When QUIET is non-nil, skip user-facing startup errors."
 (after! org
   (map! :map org-mode-map
         :localleader
-        :desc "Preview Markgraf inline" "m p" #'org-markgraf-preview-inline-at-point
-        :desc "Clear Markgraf preview" "m c" #'org-markgraf-clear-inline-preview-at-point
-        :desc "Clear Markgraf previews" "m C" #'org-markgraf-clear-inline-previews))
+        :desc "Preview Markgraf inline" "p" #'org-markgraf-preview-inline-at-point
+        :desc "Clear Markgraf preview" "c" #'org-markgraf-clear-inline-preview-at-point
+        :desc "Clear Markgraf previews" "C" #'org-markgraf-clear-inline-previews
+        :desc "Refresh Markgraf buttons" "r" #'org-markgraf-refresh-preview-buttons))
 
 ;;; PureScript / Alexandrite
 (with-eval-after-load 'eglot
