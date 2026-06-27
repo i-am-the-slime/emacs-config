@@ -1632,5 +1632,10 @@ When QUIET is non-nil, skip user-facing startup errors."
   (add-to-list 'eglot-server-programs
                '(purescript-mode . ("purescript-alexandrite" "--stdio" "--diagnostics-on-change"))))
 (add-hook 'purescript-mode-hook #'eglot-ensure)
-(add-hook 'purescript-mode-hook (lambda ()
-  (setq-local eglot-send-changes-idle-time 0.05)))
+(add-hook 'purescript-mode-hook
+          (lambda ()
+            (setq-local eglot-send-changes-idle-time 0.05)
+            (setq-local electric-indent-inhibit t)))
+(after! purescript-mode
+  (map! :map purescript-mode-map
+        :i "RET" #'purescript-newline-and-indent))
