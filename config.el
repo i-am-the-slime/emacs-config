@@ -66,9 +66,9 @@
   '(markdown-header-face-4 :height 1.1  :weight semi-bold  :family "Tiempos Fine")
   '(markdown-header-face-5 :height 1.05                    :family "Tiempos Fine")
   '(markdown-header-face-6 :height 1.0                     :family "Tiempos Fine")
-  '(markdown-code-face        :family "Berkeley Mono" :background "#1f1b18")
-  '(markdown-inline-code-face :family "Berkeley Mono" :background "#1f1b18")
-  '(markdown-pre-face         :family "Berkeley Mono" :background "#1f1b18")
+  `(markdown-code-face        :family "Berkeley Mono" :background ,(doom-color 'bg-alt))
+  `(markdown-inline-code-face :family "Berkeley Mono" :background ,(doom-color 'bg-alt))
+  `(markdown-pre-face         :family "Berkeley Mono" :background ,(doom-color 'bg-alt))
   '(markdown-markup-face      :height 0.8))
 
 (defun my/markdown-compose-list-marker (limit)
@@ -78,20 +78,65 @@
     (compose-region (match-beginning 2) (match-end 2) "❧")
     t))
 
-(defun my/markdown-refresh-list-marker-pretties (&rest _)
-  "Refresh Markdown list marker pretties."
+(defun my/markdown-compose-table-delimiter (limit)
+  "Render Markdown table delimiters more quietly when markup is hidden."
+  (when (and (bound-and-true-p markdown-hide-markup)
+             (re-search-forward "[|:-]" limit t)
+             (save-excursion
+               (goto-char (match-beginning 0))
+               (markdown-table-at-point-p)))
+    (let* ((separator-line (save-excursion
+                             (goto-char (match-beginning 0))
+                             (markdown-table-hline-at-point-p)))
+           (height (if separator-line 0.78 0.9))
+           (glyph (if (string= (match-string 0) "|") "│" "─")))
+      (put-text-property (line-beginning-position) (line-end-position) 'line-height height)
+      (add-face-text-property (line-beginning-position) (line-end-position) `(:height ,height) t)
+      (compose-region (match-beginning 0) (match-end 0) glyph)
+      t)))
+
+(defun my/markdown-refresh-compact-pretties (&rest _)
+  "Refresh Markdown compact-view pretties."
   (when (derived-mode-p 'markdown-mode 'gfm-mode)
-    (remove-text-properties (point-min) (point-max) '(composition nil))
+    (remove-text-properties (point-min) (point-max) '(composition nil line-height nil))
     (font-lock-flush)))
 
-(defun my/markdown-list-marker-pretties ()
-  "Use floral list markers only in markup-hiding view."
-  (font-lock-add-keywords nil '((my/markdown-compose-list-marker)) 'append)
+(defun my/markdown-compact-pretties ()
+  "Use nicer glyphs in markup-hiding view."
+  (font-lock-add-keywords
+   nil
+   '((my/markdown-compose-list-marker)
+     (my/markdown-compose-table-delimiter))
+   'append)
   (font-lock-flush))
 
+(defun my/markdown-format-tables ()
+  "Format all Markdown tables in the current buffer before saving."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (goto-char (point-min))
+      (while (re-search-forward markdown-table-line-regexp nil t)
+        (when (markdown-table-at-point-p)
+          (markdown-table-align)
+          (goto-char (markdown-table-end)))))))
+
+(defun my/markdown-table-formatting ()
+  "Format Markdown tables on save."
+  (add-hook 'before-save-hook #'my/markdown-format-tables nil t))
+
+(defun my/markdown-writing-width ()
+  "Keep Markdown source text to a comfortable centered measure."
+  (setq-local visual-fill-column-width 60)
+  (setq-local visual-fill-column-center-text t)
+  (visual-line-mode 1)
+  (visual-fill-column-mode 1))
+
+
 (after! markdown-mode
+  (setq markdown-list-item-bullets '("❧"))
   (advice-add #'markdown-toggle-markup-hiding
-              :after #'my/markdown-refresh-list-marker-pretties))
+              :after #'my/markdown-refresh-compact-pretties))
 
 ;; Minibuffer: consistently small text including typed y/n characters
 (add-hook 'minibuffer-setup-hook
@@ -263,11 +308,23 @@
 (add-to-list 'auto-mode-alist '("\\.mdx\\'" . markdown-mode))
 (load! "lisp/mdx-xwidget-preview")
 (setq mdx-xwidget-preview-url "http://127.0.0.1:5173/")
-(add-hook 'markdown-mode-hook #'markdown-toggle-markup-hiding)
-(add-hook 'markdown-mode-hook #'my/markdown-list-marker-pretties)
+(add-hook 'markdown-mode-hook #'my/markdown-compact-pretties)
+(add-hook 'markdown-mode-hook #'my/markdown-table-formatting)
+(add-hook 'markdown-mode-hook #'my/markdown-writing-width)
 (add-hook 'markdown-mode-hook #'mdx-xwidget-preview-mode)
-(add-hook 'gfm-mode-hook #'my/markdown-list-marker-pretties)
+(add-hook 'gfm-mode-hook #'my/markdown-compact-pretties)
+(add-hook 'gfm-mode-hook #'my/markdown-table-formatting)
+(add-hook 'gfm-mode-hook #'my/markdown-writing-width)
 (add-hook 'gfm-mode-hook #'mdx-xwidget-preview-mode)
+
+(map! :after markdown-mode
+      :map markdown-mode-map
+      :localleader
+      "p" #'mdx-xwidget-preview-open-beside
+      "r" #'mdx-xwidget-preview-reload
+      "R" #'mdx-xwidget-preview-restart
+      "s" #'mdx-xwidget-preview-start
+      "k" #'mdx-xwidget-preview-stop)
 
 ;;; Which-key — force monospace in the popup buffer so column padding math is correct
 (after! which-key
@@ -291,6 +348,38 @@
   :config
   (nerd-icons-completion-mode)
   (add-hook 'marginalia-mode-hook #'nerd-icons-completion-marginalia-setup))
+
+;;; Nova child frames for Vertico and Corfu
+(use-package! nova
+  :defer t
+  :config
+  (setq nova-border-size 1
+        nova-radius-x 12
+        nova-radius-y 12
+        nova-background-color (face-attribute 'default :background nil t)
+        nova-border-color (doom-color 'base4)
+        nova-title-color (doom-color 'fg)
+        nova-title-background-color (doom-color 'bg-alt)))
+
+(use-package! nova-vertico
+  :when (display-graphic-p)
+  :after (vertico vertico-posframe nova)
+  :config
+  (setq nova-vertico-depth-2-max-width 120
+        nova-vertico-deep-depth-max-width 120)
+  (nova-vertico-mode 1))
+
+(use-package! nova-corfu
+  :when (display-graphic-p)
+  :after (corfu nova)
+  :config
+  (nova-corfu-mode 1))
+
+(use-package! nova-corfu-popupinfo
+  :when (display-graphic-p)
+  :after (corfu nova-corfu)
+  :config
+  (nova-corfu-popupinfo-mode 1))
 
 ;;; Daemon
 (add-hook 'server-after-make-frame-hook #'raise-frame)

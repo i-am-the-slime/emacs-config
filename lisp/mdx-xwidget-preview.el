@@ -10,6 +10,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'url-parse)
+(require 'browse-url)
 (require 'xwidget nil t)
 
 (defgroup mdx-xwidget-preview nil
@@ -70,7 +71,7 @@
 A value of 0 sends each edit immediately as a splice."
   :type 'number)
 
-(defcustom mdx-xwidget-preview-insert-column-offset 2
+(defcustom mdx-xwidget-preview-insert-column-offset 0
   "Columns to advance the preview caret while Evil is in insert state."
   :type 'integer)
 
@@ -93,13 +94,14 @@ Set to nil to keep the theme's body font."
   "Font family used for Markdown source code blocks and inline code."
   :type '(choice (const nil) string))
 
-(defcustom mdx-xwidget-preview-source-code-background "#1f1b18"
+(defcustom mdx-xwidget-preview-source-code-background nil
   "Background used for Markdown code blocks in the source buffer.
 Set to nil to keep the theme's code-block background."
   :type '(choice (const nil) string))
 
 (defvar mdx-xwidget-preview--process nil)
 (defvar mdx-xwidget-preview--buffer-name "*mdx-preview-dev-server*")
+(defvar mdx-xwidget-preview--external-title-prefix "__mdx_external_link__")
 (defvar-local mdx-xwidget-preview--last-highlighted-position nil)
 (defvar-local mdx-xwidget-preview--live-edit-timer nil)
 (defvar-local mdx-xwidget-preview--browser-in-sync nil)
@@ -328,7 +330,48 @@ With prefix arg NEW-SESSION, open a fresh xwidget session."
           (set-window-scroll-bars window nil nil nil nil)
           (rename-buffer mdx-xwidget-preview-buffer-name t)
           (add-hook 'kill-buffer-hook #'mdx-xwidget-preview--kill-preview-buffer nil t)
+          (mdx-xwidget-preview--install-external-link-handler)
           (force-mode-line-update))))))
+
+(defun mdx-xwidget-preview--install-external-link-handler ()
+  "Make preview links open in the user's browser instead of xwidget."
+  (when-let* ((widget (mdx-xwidget-preview--matching-widget)))
+    (xwidget-webkit-execute-script
+     widget
+     (format
+      "(() => {
+        if (window.__mdxExternalLinksInstalled) return;
+        window.__mdxExternalLinksInstalled = true;
+        document.addEventListener('click', (event) => {
+          const link = event.target && event.target.closest && event.target.closest('a[href]');
+          if (!link) return;
+          const href = link.href;
+          if (!href || href.startsWith(location.origin)) return;
+          event.preventDefault();
+          document.title = %s + href;
+        }, true);
+      })()"
+      (json-encode mdx-xwidget-preview--external-title-prefix)))))
+
+(defun mdx-xwidget-preview--maybe-open-external-link (widget)
+  "Open external link encoded in WIDGET title, when present."
+  (when (and (xwidgetp widget)
+             (xwidget-live-p widget)
+             (fboundp 'xwidget-webkit-title))
+    (when-let* ((title (ignore-errors (xwidget-webkit-title widget))))
+      (when (and (stringp title)
+                 (string-prefix-p mdx-xwidget-preview--external-title-prefix title))
+        (let ((url (string-remove-prefix mdx-xwidget-preview--external-title-prefix title)))
+          (xwidget-webkit-execute-script widget "document.title = document.location.href")
+          (browse-url url))))))
+
+(defun mdx-xwidget-preview--xwidget-callback-advice (widget _event-type)
+  "Handle preview xwidget callback events for WIDGET."
+  (mdx-xwidget-preview--maybe-open-external-link widget))
+
+(when (fboundp 'xwidget-webkit-callback)
+  (advice-add #'xwidget-webkit-callback
+              :after #'mdx-xwidget-preview--xwidget-callback-advice))
 
 (defun mdx-xwidget-preview--matching-widget ()
   "Return a live xwidget whose URI starts with `mdx-xwidget-preview-url'."
@@ -458,7 +501,7 @@ With prefix arg NEW-SESSION, open a fresh xwidget session."
 
 (defun mdx-xwidget-preview-show-caret-p ()
   "Return non-nil when the preview should show the caret."
-  (mdx-xwidget-preview-insert-state-p))
+  t)
 
 (defun mdx-xwidget-preview-show-rail-p ()
   "Return non-nil when the preview should show the special-block rail."

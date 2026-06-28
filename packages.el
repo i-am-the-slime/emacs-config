@@ -65,6 +65,10 @@
 (package! nerd-icons-completion)
 (package! protobuf-mode)
 (package! valign)
+(package! visual-fill-column)
+(package! vertico-posframe)
+(package! nova
+  :recipe (:host github :repo "thisisran/nova"))
 
 (package! xwidget-webkit-vimium
   :recipe (:host github :repo "jadestrong/xwidget-webkit-vimium"))
