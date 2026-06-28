@@ -112,6 +112,47 @@
             (add-face-text-property (match-beginning 1) (match-end 1) code-face t)
             (throw 'found t)))))))
 
+(defun my/markdown-compose-fenced-code-card (limit)
+  "Render fenced Markdown code blocks as rounded cards when markup is hidden."
+  (when (bound-and-true-p markdown-hide-markup)
+    (catch 'found
+      (while (re-search-forward "^[[:space:]]*\\(```+\\|~~~+\\).*$" limit t)
+        (let* ((fence (match-string 1))
+               (background (or (face-background 'markdown-pre-face nil t)
+                               (doom-color 'bg-alt)))
+               (border (doom-color 'base4))
+               (code-face `(:family "Berkeley Mono" :background ,background :extend t))
+               (border-face `(:foreground ,border :background ,background))
+               (content-start (line-beginning-position 2))
+               (close-regexp (format "^[[:space:]]*%s[[:space:]]*$" (regexp-quote fence))))
+          (when (re-search-forward close-regexp nil t)
+            (let ((content-end (line-beginning-position))
+                  (first-line t))
+              (save-excursion
+                (goto-char content-start)
+                (while (< (point) content-end)
+                  (let* ((line-start (line-beginning-position))
+                         (line-end (line-end-position))
+                         (last-line (>= (line-beginning-position 2) content-end))
+                         (left (cond
+                                ((and first-line last-line) "╭ ")
+                                (first-line "╭ ")
+                                (last-line "╰ ")
+                                (t "│ ")))
+                         (right (cond
+                                 ((and first-line last-line) " ╯")
+                                 (first-line " ╮")
+                                 (last-line " ╯")
+                                 (t " │"))))
+                    (put-text-property line-start line-start
+                                       'before-string (propertize left 'face border-face))
+                    (put-text-property line-end line-end
+                                       'after-string (propertize right 'face border-face))
+                    (add-face-text-property line-start line-end code-face t)
+                    (setq first-line nil)
+                    (forward-line 1))))
+              (throw 'found t)))))))
+
 (defun my/markdown-refresh-compact-pretties (&rest _)
   "Refresh Markdown compact-view pretties."
   (when (derived-mode-p 'markdown-mode 'gfm-mode)
@@ -124,7 +165,8 @@
    nil
    '((my/markdown-compose-list-marker)
      (my/markdown-compose-table-delimiter)
-     (my/markdown-compose-inline-code-pill))
+     (my/markdown-compose-inline-code-pill)
+     (my/markdown-compose-fenced-code-card))
    'append)
   (font-lock-flush))
 
