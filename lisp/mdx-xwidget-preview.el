@@ -501,7 +501,7 @@ With prefix arg NEW-SESSION, open a fresh xwidget session."
 
 (defun mdx-xwidget-preview-show-caret-p ()
   "Return non-nil when the preview should show the caret."
-  t)
+  (mdx-xwidget-preview-insert-state-p))
 
 (defun mdx-xwidget-preview-show-rail-p ()
   "Return non-nil when the preview should show the special-block rail."
@@ -534,23 +534,22 @@ With prefix arg NEW-SESSION, open a fresh xwidget session."
 
 (defun mdx-xwidget-preview-highlight-point ()
   "Highlight point in the xwidget preview."
-  (let* ((line (line-number-at-pos))
-         (column (mdx-xwidget-preview-preview-column))
-         (show-block (mdx-xwidget-preview-show-block-p))
-         (show-caret (mdx-xwidget-preview-show-caret-p))
-         (show-rail (mdx-xwidget-preview-show-rail-p))
-         (cache-key (list 'point line column show-block show-caret show-rail)))
-    (unless (equal cache-key mdx-xwidget-preview--last-highlighted-position)
-      (setq mdx-xwidget-preview--last-highlighted-position cache-key)
-      (when-let* ((widget (mdx-xwidget-preview--matching-widget)))
-        (xwidget-webkit-execute-script
-         widget
-         (format "window.highlightSourcePosition && window.highlightSourcePosition(%d, %d, %s, %s, %s)"
-                 line
-                 column
-                 (if show-block "true" "false")
-                 (if show-caret "true" "false")
-                 (if show-rail "true" "false")))))))
+  (let ((line (line-number-at-pos))
+        (column (mdx-xwidget-preview-preview-column))
+        (show-block (mdx-xwidget-preview-show-block-p))
+        (show-caret (mdx-xwidget-preview-show-caret-p))
+        (show-rail (mdx-xwidget-preview-show-rail-p)))
+    (setq mdx-xwidget-preview--last-highlighted-position
+          (list 'point line column show-block show-caret show-rail))
+    (when-let* ((widget (mdx-xwidget-preview--matching-widget)))
+      (xwidget-webkit-execute-script
+       widget
+       (format "window.highlightSourcePosition && window.highlightSourcePosition(%d, %d, %s, %s, %s)"
+               line
+               column
+               (if show-block "true" "false")
+               (if show-caret "true" "false")
+               (if show-rail "true" "false"))))))
 
 (defun mdx-xwidget-preview--after-save ()
   (mdx-xwidget-preview-send-buffer)
