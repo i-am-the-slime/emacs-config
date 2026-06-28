@@ -183,8 +183,7 @@
   "Use nicer glyphs in markup-hiding view."
   (let ((keywords '((my/markdown-compose-list-marker)
                     (my/markdown-compose-table-delimiter)
-                    (my/markdown-compose-inline-code-pill)
-                    (my/markdown-compose-fenced-code-card))))
+                    (my/markdown-compose-inline-code-pill))))
     (font-lock-remove-keywords nil keywords)
     (font-lock-add-keywords nil keywords 'append)
     (font-lock-flush)))
