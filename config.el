@@ -105,17 +105,17 @@
                                  (doom-color 'bg-alt)))
                  (edge-face `(:foreground ,background :background unspecified))
                  (code-face `(:family "Berkeley Mono" :background ,background)))
-            (put-text-property (match-beginning 0) (match-beginning 1)
-                               'display (propertize "" 'face edge-face))
-            (put-text-property (match-end 1) (match-end 0)
-                               'display (propertize "" 'face edge-face))
+            (put-text-property (match-beginning 1) (match-beginning 1)
+                               'before-string (propertize "" 'face edge-face))
+            (put-text-property (match-end 1) (match-end 1)
+                               'after-string (propertize "" 'face edge-face))
             (add-face-text-property (match-beginning 1) (match-end 1) code-face t)
             (throw 'found t)))))))
 
 (defun my/markdown-refresh-compact-pretties (&rest _)
   "Refresh Markdown compact-view pretties."
   (when (derived-mode-p 'markdown-mode 'gfm-mode)
-    (remove-text-properties (point-min) (point-max) '(composition nil display nil line-height nil))
+    (remove-text-properties (point-min) (point-max) '(composition nil display nil before-string nil after-string nil line-height nil))
     (font-lock-flush)))
 
 (defun my/markdown-compact-pretties ()
