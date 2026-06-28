@@ -161,14 +161,21 @@
 
 (defun my/markdown-compact-pretties ()
   "Use nicer glyphs in markup-hiding view."
-  (font-lock-add-keywords
-   nil
-   '((my/markdown-compose-list-marker)
-     (my/markdown-compose-table-delimiter)
-     (my/markdown-compose-inline-code-pill)
-     (my/markdown-compose-fenced-code-card))
-   'append)
-  (font-lock-flush))
+  (let ((keywords '((my/markdown-compose-list-marker)
+                    (my/markdown-compose-table-delimiter)
+                    (my/markdown-compose-inline-code-pill)
+                    (my/markdown-compose-fenced-code-card))))
+    (font-lock-remove-keywords nil keywords)
+    (font-lock-add-keywords nil keywords 'append)
+    (font-lock-flush)))
+
+(defun my/markdown-compact-pretties-open-buffers (&rest _)
+  "Reinstall Markdown pretties in open Markdown buffers."
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when (derived-mode-p 'markdown-mode 'gfm-mode)
+        (my/markdown-compact-pretties)
+        (my/markdown-refresh-compact-pretties)))))
 
 (defun my/markdown-format-tables ()
   "Format all Markdown tables in the current buffer before saving."
@@ -196,7 +203,8 @@
 (after! markdown-mode
   (setq markdown-list-item-bullets '("❧"))
   (advice-add #'markdown-toggle-markup-hiding
-              :after #'my/markdown-refresh-compact-pretties))
+              :after #'my/markdown-refresh-compact-pretties)
+  (add-hook 'doom-after-reload-hook #'my/markdown-compact-pretties-open-buffers))
 
 ;; Minibuffer: consistently small text including typed y/n characters
 (add-hook 'minibuffer-setup-hook
