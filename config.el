@@ -371,7 +371,7 @@
 
 (use-package! nova-corfu
   :when (display-graphic-p)
-  :after (corfu nova)
+  :after (corfu orderless nova)
   :config
   (nova-corfu-mode 1))
 
