@@ -151,7 +151,7 @@
                     (add-face-text-property line-start line-end code-face t)
                     (setq first-line nil)
                     (forward-line 1))))
-              (throw 'found t)))))))
+              (throw 'found t))))))))
 
 (defun my/markdown-refresh-compact-pretties (&rest _)
   "Refresh Markdown compact-view pretties."
