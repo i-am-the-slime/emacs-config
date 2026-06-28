@@ -95,95 +95,18 @@
       (compose-region (match-beginning 0) (match-end 0) glyph)
       t)))
 
-(defun my/markdown-clear-pretty-overlays (start end)
-  "Remove Markdown visual pretties between START and END."
-  (remove-overlays start end 'my/markdown-pretty t))
-
-(defun my/markdown-pretty-overlay (position property value)
-  "Put a Markdown visual pretty overlay at POSITION with PROPERTY set to VALUE."
-  (my/markdown-clear-pretty-overlays position position)
-  (let ((overlay (make-overlay position position nil t nil)))
-    (overlay-put overlay 'my/markdown-pretty t)
-    (overlay-put overlay property value)))
-
-(defun my/markdown-compose-inline-code-pill (limit)
-  "Render inline Markdown code as a rounded pill when markup is hidden."
-  (when (bound-and-true-p markdown-hide-markup)
-    (catch 'found
-      (while (re-search-forward "`\\([^`\n]+\\)`" limit t)
-        (unless (markdown-code-block-at-point-p (match-beginning 0))
-          (let* ((background (or (face-background 'markdown-inline-code-face nil t)
-                                 (doom-color 'bg-alt)))
-                 (edge-face `(:foreground ,background :background unspecified))
-                 (code-face `(:family "Berkeley Mono" :background ,background)))
-            (my/markdown-pretty-overlay
-             (match-beginning 1)
-             'before-string
-             (propertize "" 'face edge-face))
-            (my/markdown-pretty-overlay
-             (match-end 1)
-             'after-string
-             (propertize "" 'face edge-face))
-            (add-face-text-property (match-beginning 1) (match-end 1) code-face t)
-            (throw 'found t)))))))
-
-(defun my/markdown-compose-fenced-code-card (limit)
-  "Render fenced Markdown code blocks as rounded cards when markup is hidden."
-  (when (bound-and-true-p markdown-hide-markup)
-    (catch 'found
-      (while (re-search-forward "^[[:space:]]*\\(```+\\|~~~+\\).*$" limit t)
-        (let* ((fence (match-string 1))
-               (background (or (face-background 'markdown-pre-face nil t)
-                               (doom-color 'bg-alt)))
-               (border (doom-color 'base4))
-               (code-face `(:family "Berkeley Mono" :background ,background :extend t))
-               (border-face `(:foreground ,border :background ,background))
-               (content-start (line-beginning-position 2))
-               (close-regexp (format "^[[:space:]]*%s[[:space:]]*$" (regexp-quote fence))))
-          (when (re-search-forward close-regexp nil t)
-            (let ((content-end (line-beginning-position))
-                  (first-line t))
-              (save-excursion
-                (goto-char content-start)
-                (while (< (point) content-end)
-                  (let* ((line-start (line-beginning-position))
-                         (line-end (line-end-position))
-                         (last-line (>= (line-beginning-position 2) content-end))
-                         (left (cond
-                                ((and first-line last-line) "╭ ")
-                                (first-line "╭ ")
-                                (last-line "╰ ")
-                                (t "│ ")))
-                         (right (cond
-                                 ((and first-line last-line) " ╯")
-                                 (first-line " ╮")
-                                 (last-line " ╯")
-                                 (t " │"))))
-                    (my/markdown-pretty-overlay
-                     line-start
-                     'before-string
-                     (propertize left 'face border-face))
-                    (my/markdown-pretty-overlay
-                     line-end
-                     'after-string
-                     (propertize right 'face border-face))
-                    (add-face-text-property line-start line-end code-face t)
-                    (setq first-line nil)
-                    (forward-line 1))))
-              (throw 'found t))))))))
 
 (defun my/markdown-refresh-compact-pretties (&rest _)
   "Refresh Markdown compact-view pretties."
   (when (derived-mode-p 'markdown-mode 'gfm-mode)
-    (my/markdown-clear-pretty-overlays (point-min) (point-max))
+    (remove-overlays (point-min) (point-max) 'my/markdown-pretty t)
     (remove-text-properties (point-min) (point-max) '(composition nil display nil before-string nil after-string nil line-height nil))
     (font-lock-flush)))
 
 (defun my/markdown-compact-pretties ()
   "Use nicer glyphs in markup-hiding view."
   (let ((keywords '((my/markdown-compose-list-marker)
-                    (my/markdown-compose-table-delimiter)
-                    (my/markdown-compose-inline-code-pill))))
+                    (my/markdown-compose-table-delimiter))))
     (font-lock-remove-keywords nil keywords)
     (font-lock-add-keywords nil keywords 'append)
     (font-lock-flush)))
