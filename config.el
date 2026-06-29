@@ -316,25 +316,22 @@
       display-line-numbers-width 4)
 (add-hook 'dired-mode-hook #'dired-hide-details-mode)
 (add-to-list 'auto-mode-alist '("\\.mdx\\'" . markdown-mode))
-(load! "lisp/mdx-xwidget-preview")
-(setq mdx-xwidget-preview-url "http://127.0.0.1:5173/")
+(use-package! markdown-xwidget-preview
+  :demand t
+  :commands (markdown-xwidget-preview-mode
+             markdown-xwidget-preview-open-beside
+             markdown-xwidget-preview-reload
+             markdown-xwidget-preview-restart
+             markdown-xwidget-preview-start
+             markdown-xwidget-preview-stop)
+  :config
+  (markdown-xwidget-preview-setup))
 (add-hook 'markdown-mode-hook #'my/markdown-compact-pretties)
 (add-hook 'markdown-mode-hook #'my/markdown-table-formatting)
 (add-hook 'markdown-mode-hook #'my/markdown-writing-width)
-(add-hook 'markdown-mode-hook #'mdx-xwidget-preview-mode)
 (add-hook 'gfm-mode-hook #'my/markdown-compact-pretties)
 (add-hook 'gfm-mode-hook #'my/markdown-table-formatting)
 (add-hook 'gfm-mode-hook #'my/markdown-writing-width)
-(add-hook 'gfm-mode-hook #'mdx-xwidget-preview-mode)
-
-(map! :after markdown-mode
-      :map markdown-mode-map
-      :localleader
-      "p" #'mdx-xwidget-preview-open-beside
-      "r" #'mdx-xwidget-preview-reload
-      "R" #'mdx-xwidget-preview-restart
-      "s" #'mdx-xwidget-preview-start
-      "k" #'mdx-xwidget-preview-stop)
 
 ;;; Which-key — force monospace in the popup buffer so column padding math is correct
 (after! which-key

@@ -66,6 +66,9 @@
 (package! protobuf-mode)
 (package! valign)
 (package! visual-fill-column)
+(package! markdown-xwidget-preview
+  :recipe (:host github :repo "i-am-the-slime/markdown-xwidget-preview"
+           :files ("elisp/*.el" "preview" "README.md")))
 (package! vertico-posframe)
 (package! nova
   :recipe (:host github :repo "thisisran/nova"))
