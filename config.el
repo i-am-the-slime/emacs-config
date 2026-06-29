@@ -335,6 +335,7 @@
 
 ;;; Which-key — force monospace in the popup buffer so column padding math is correct
 (after! which-key
+  (setq which-key-max-description-length 40)
   (add-hook 'which-key-init-buffer-hook
             (lambda ()
               (setq-local line-spacing 3)
@@ -404,7 +405,15 @@
 (setq lsp-tailwindcss-skip-config-check t)
 (with-eval-after-load 'lsp-mode
   (setq lsp-file-watch-threshold 500
-        lsp-enable-file-watchers nil))
+        lsp-enable-file-watchers nil
+        lsp-restart 'interactive))
+
+(advice-add 'y-or-n-p :around
+            (lambda (orig prompt)
+              (if (and (bound-and-true-p evil-mode)
+                       (not (eq evil-state 'emacs)))
+                  (evil-with-state emacs (funcall orig prompt))
+                (funcall orig prompt))))
 
 (defun pedregal--eglot-active-p ()
   "Return non-nil when pedregal-lsp is active in the current buffer."
@@ -488,6 +497,14 @@
     :server-id 'bufls)))
 (add-hook 'protobuf-mode-hook #'lsp!)
 (add-hook 'protobuf-mode-hook (lambda () (flycheck-mode -1)))
+
+;;; TypeScript / TSX
+(add-to-list 'treesit-language-source-alist
+             '(typescript "https://github.com/tree-sitter/tree-sitter-typescript" "master" "typescript/src"))
+(add-to-list 'treesit-language-source-alist
+             '(tsx "https://github.com/tree-sitter/tree-sitter-typescript" "master" "tsx/src"))
+(add-to-list 'auto-mode-alist '("\\.ts\\'" . typescript-ts-mode))
+(add-to-list 'auto-mode-alist '("\\.tsx\\'" . tsx-ts-mode))
 
 ;;; Go / gopls
 (add-to-list 'major-mode-remap-alist '(go-mode . go-ts-mode))
