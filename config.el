@@ -1712,6 +1712,129 @@ When QUIET is non-nil, skip user-facing startup errors."
 ;;; Org
 (setq org-directory "~/org/")
 
+(defun my/org-compose-src-block-delimiter (limit)
+  "Display Org source block delimiters as compact labels before LIMIT."
+  (let ((case-fold-search t))
+    (when (re-search-forward
+           (rx line-start
+               (* blank)
+               "#+"
+               (group (or "begin_src" "end_src"))
+               (? (+ blank) (group (+ (not (any blank "\n")))))
+               (* nonl)
+               line-end)
+           limit
+           t)
+      (let* ((kind (downcase (match-string 1)))
+             (language (match-string 2))
+             (display (if (string= kind "begin_src")
+                          (format "src %s" (or language "src"))
+                        "end")))
+        (add-text-properties
+         (match-beginning 0)
+         (match-end 0)
+         `(display ,display face (:inherit shadow :family "Berkeley Mono" :height 0.82)))
+        t))))
+
+(defun my/org-refresh-pretties (&rest _)
+  "Refresh Org compact display properties."
+  (when (derived-mode-p 'org-mode)
+    (remove-text-properties (point-min) (point-max) '(display nil composition nil))
+    (font-lock-flush)))
+
+(defun my/org-compact-source-blocks ()
+  "Use compact labels for Org source block delimiters."
+  (font-lock-add-keywords nil '((my/org-compose-src-block-delimiter)) 'append)
+  (font-lock-flush))
+
+(after! org
+  (require 'org-tempo)
+  (setq org-hide-emphasis-markers t
+        org-pretty-entities t
+        org-ellipsis "…"
+        org-src-fontify-natively t
+        org-src-tab-acts-natively t
+        org-edit-src-content-indentation 0
+        org-src-preserve-indentation t
+        org-tags-column -80
+        org-auto-align-tags t
+        org-agenda-files (list (expand-file-name "~/org"))
+        org-agenda-start-on-weekday 1
+        org-agenda-span 'week
+        org-agenda-window-setup 'current-window
+        org-log-done 'time
+        org-log-into-drawer t)
+  (setq org-agenda-custom-commands
+        '(("w" "Full power weekly review"
+           ((agenda ""
+                    ((org-agenda-overriding-header "Calendar / scheduled / deadlines")
+                     (org-agenda-start-day "+0d")))
+            (todo "NEXT"
+                  ((org-agenda-overriding-header "Next actions")))
+            (todo "WAIT"
+                  ((org-agenda-overriding-header "Waiting")))
+            (tags-todo "+PRIORITY=\"A\""
+                       ((org-agenda-overriding-header "High priority")))))))
+  (setq org-capture-templates
+        '(("t" "Task" entry
+           (file+headline "~/org/inbox.org" "Tasks")
+           "* TODO %?\nSCHEDULED: %t\n")
+          ("n" "Note" entry
+           (file+headline "~/org/inbox.org" "Notes")
+           "* %?\n%U\n")))
+  (dolist (template '(("ps" . "src purescript")
+                      ("go" . "src go")
+                      ("ts" . "src typescript")
+                      ("sh" . "src shell")
+                      ("mg" . "src markgraf")
+                      ("q" . "quote")
+                      ("e" . "example")))
+    (add-to-list 'org-structure-template-alist template))
+  (advice-add #'org-ctrl-c-ctrl-c :after #'my/org-refresh-pretties)
+  (map! :leader
+        :desc "Org agenda" "o a" #'org-agenda
+        :desc "Org capture" "o c" #'org-capture
+        :desc "Calendar" "o m" #'calendar))
+
+(use-package! org-modern
+  :after org
+  :hook (org-mode . org-modern-mode)
+  :config
+  (setq org-modern-hide-stars nil
+        org-modern-keyword t
+        org-modern-block-name t
+        org-modern-table t
+        org-modern-checkbox '((?X . "[x]") (?- . "[-]") (?\s . "[ ]"))
+        org-modern-tag nil
+        org-modern-todo nil))
+
+(custom-set-faces!
+  '(org-level-1 :height 1.18 :weight extra-bold :family "Berkeley Mono")
+  '(org-level-2 :height 1.10 :weight bold       :family "Berkeley Mono")
+  '(org-level-3 :height 1.04 :weight semi-bold  :family "Berkeley Mono")
+  '(org-level-4 :height 1.00 :weight semi-bold  :family "Berkeley Mono")
+  `(org-block :family "Berkeley Mono" :background ,(doom-color 'bg-alt))
+  `(org-code :family "Berkeley Mono" :background ,(doom-color 'bg-alt))
+  `(org-verbatim :family "Berkeley Mono" :background ,(doom-color 'bg-alt))
+  `(org-block-begin-line :height 0.82 :foreground ,(doom-color 'base5) :background ,(doom-color 'bg-alt))
+  `(org-block-end-line :height 0.82 :foreground ,(doom-color 'base5) :background ,(doom-color 'bg-alt)))
+
+(when (fboundp 'my/org-writing-width)
+  (remove-hook 'org-mode-hook #'my/org-writing-width))
+(add-hook 'org-mode-hook #'my/org-compact-source-blocks)
+
+(after! org
+  (map! :map org-mode-map
+        :localleader
+        :desc "Agenda" "a" #'org-agenda
+        :desc "Capture" "C" #'org-capture
+        :desc "Calendar" "m" #'calendar
+        :desc "Toggle checkbox" "x" #'org-toggle-checkbox)
+  (evil-define-key* '(normal visual motion) org-mode-map
+    (kbd ", a") #'org-agenda
+    (kbd ", m") #'calendar
+    (kbd ", x") #'org-toggle-checkbox))
+
 ;;; Markgraf language server
 (define-derived-mode markgraf-mode prog-mode "Markgraf"
   "Major mode for Markgraf source files.")
@@ -1738,7 +1861,14 @@ When QUIET is non-nil, skip user-facing startup errors."
         :desc "Close Markgraf side preview" "q" #'org-markgraf-close-side-preview
         :desc "Clear Markgraf preview" "c" #'org-markgraf-clear-inline-preview-at-point
         :desc "Clear Markgraf previews" "C" #'org-markgraf-clear-inline-previews
-        :desc "Refresh Markgraf buttons" "r" #'org-markgraf-refresh-preview-buttons))
+        :desc "Refresh Markgraf buttons" "r" #'org-markgraf-refresh-preview-buttons)
+  (evil-define-key* '(normal visual motion) org-mode-map
+    (kbd ", p") #'org-markgraf-preview-side-at-point
+    (kbd ", i") #'org-markgraf-preview-inline-at-point
+    (kbd ", q") #'org-markgraf-close-side-preview
+    (kbd ", c") #'org-markgraf-clear-inline-preview-at-point
+    (kbd ", C") #'org-markgraf-clear-inline-previews
+    (kbd ", r") #'org-markgraf-refresh-preview-buttons))
 
 ;;; PureScript / Alexandrite
 (with-eval-after-load 'eglot
