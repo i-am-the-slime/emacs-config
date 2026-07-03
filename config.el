@@ -2351,18 +2351,84 @@ When QUIET is non-nil, skip user-facing startup errors."
 (defvar pi-output-heading-3-size 10)
 (defvar pi-output-code-size 9)
 (defvar pi-output-inline-code-size 8)
+(defvar pi-output-markup-size 9)
+(defvar pi-output-quote-size 10)
+(defvar pi-output-link-size 10)
+(defvar pi-output-metadata-size 9)
+(defvar pi-output-table-size 9)
 
 (defun pi--font-height (point-size)
   (* point-size 10))
 
-(defun pi--shrink-code (start end point-size)
+(defun pi--font-face (family point-size)
+  `(:height ,(pi--font-height point-size)
+    :family ,family))
+
+(defun pi--remap-output-face (face family point-size)
+  (push `(,face ,(pi--font-face family point-size) ,face)
+        face-remapping-alist))
+
+(defun pi--remap-output-faces ()
+  (setq-local face-remapping-alist nil)
+  (dolist (face '(default
+                  solaire-default-face
+                  markdown-header-face
+                  markdown-header-face-4
+                  markdown-header-face-5
+                  markdown-header-face-6
+                  markdown-bold-face
+                  markdown-italic-face
+                  markdown-strike-through-face
+                  markdown-line-break-face
+                  markdown-gfm-checkbox-face
+                  markdown-highlight-face))
+    (pi--remap-output-face face pi-output-text-family pi-output-text-size))
+  (pi--remap-output-face 'markdown-header-face-1 pi-output-text-family pi-output-heading-1-size)
+  (pi--remap-output-face 'markdown-header-face-2 pi-output-text-family pi-output-heading-2-size)
+  (pi--remap-output-face 'markdown-header-face-3 pi-output-text-family pi-output-heading-3-size)
+  (dolist (face '(markdown-markup-face
+                  markdown-header-rule-face
+                  markdown-header-delimiter-face
+                  markdown-list-face
+                  markdown-reference-face
+                  markdown-footnote-marker-face
+                  markdown-hr-face))
+    (pi--remap-output-face face pi-output-text-family pi-output-markup-size))
+  (pi--remap-output-face 'markdown-blockquote-face pi-output-text-family pi-output-quote-size)
+  (dolist (face '(markdown-link-face
+                  markdown-missing-link-face
+                  markdown-url-face
+                  markdown-plain-url-face
+                  markdown-link-title-face))
+    (pi--remap-output-face face pi-output-text-family pi-output-link-size))
+  (dolist (face '(markdown-code-face
+                  markdown-pre-face
+                  markdown-language-keyword-face
+                  markdown-language-info-face
+                  markdown-math-face
+                  markdown-html-tag-name-face
+                  markdown-html-tag-delimiter-face
+                  markdown-html-attr-name-face
+                  markdown-html-attr-value-face
+                  markdown-html-entity-face))
+    (pi--remap-output-face face "Berkeley Mono" pi-output-code-size))
+  (pi--remap-output-face 'markdown-inline-code-face "Berkeley Mono" pi-output-inline-code-size)
+  (pi--remap-output-face 'markdown-table-face "Berkeley Mono" pi-output-table-size)
+  (dolist (face '(markdown-footnote-text-face
+                  markdown-comment-face
+                  markdown-metadata-key-face
+                  markdown-metadata-value-face))
+    (pi--remap-output-face face pi-output-text-family pi-output-metadata-size)))
+
+(defun pi--shrink-code (start end point-size &optional code-block)
   (let ((ov (make-overlay start end)))
     (overlay-put ov 'pi-code t)
-    (overlay-put ov 'face `(:height ,(pi--font-height point-size)
-                            :family "Berkeley Mono"))))
+    (when code-block
+      (overlay-put ov 'pi-code-block t))
+    (overlay-put ov 'face (pi--font-face "Berkeley Mono" point-size))))
 
 (defun pi--shrink-code-block (start end)
-  (pi--shrink-code start end pi-output-code-size))
+  (pi--shrink-code start end pi-output-code-size t))
 
 (defun pi--shrink-code-blocks ()
   (save-excursion
@@ -2373,13 +2439,21 @@ When QUIET is non-nil, skip user-facing startup errors."
             (pi--shrink-code-block start (match-end 0))
           (pi--shrink-code-block start (point-max)))))))
 
+(defun pi--inside-code-block-p (position)
+  (catch 'inside-code-block
+    (dolist (ov (overlays-at position))
+      (when (overlay-get ov 'pi-code-block)
+        (throw 'inside-code-block t)))
+    nil))
+
 (defun pi--shrink-inline-code ()
   (save-excursion
     (goto-char (point-min))
     (while (re-search-forward "`[^`\n]+`" nil t)
-      (pi--shrink-code (match-beginning 0)
-                       (match-end 0)
-                       pi-output-inline-code-size))))
+      (unless (pi--inside-code-block-p (match-beginning 0))
+        (pi--shrink-code (match-beginning 0)
+                         (match-end 0)
+                         pi-output-inline-code-size)))))
 
 (defun pi--prepare-output-buffer (response)
   (let ((buf (get-buffer-create pi-output-buffer-name)))
@@ -2390,43 +2464,7 @@ When QUIET is non-nil, skip user-facing startup errors."
       (setq-local display-line-numbers nil)
       (display-line-numbers-mode -1)
       (setq-local line-spacing 0)
-      (setq-local face-remapping-alist
-                  `((default (:height ,(pi--font-height pi-output-text-size)
-                              :family ,pi-output-text-family)
-                             default)
-                    (solaire-default-face (:height ,(pi--font-height pi-output-text-size)
-                                           :family ,pi-output-text-family)
-                                          solaire-default-face)
-                    (markdown-header-face (:height ,(pi--font-height pi-output-text-size)
-                                           :family ,pi-output-text-family)
-                                          markdown-header-face)
-                    (markdown-header-face-1 (:height ,(pi--font-height pi-output-heading-1-size)
-                                             :family ,pi-output-text-family)
-                                            markdown-header-face-1)
-                    (markdown-header-face-2 (:height ,(pi--font-height pi-output-heading-2-size)
-                                             :family ,pi-output-text-family)
-                                            markdown-header-face-2)
-                    (markdown-header-face-3 (:height ,(pi--font-height pi-output-heading-3-size)
-                                             :family ,pi-output-text-family)
-                                            markdown-header-face-3)
-                    (markdown-header-face-4 (:height ,(pi--font-height pi-output-text-size)
-                                             :family ,pi-output-text-family)
-                                            markdown-header-face-4)
-                    (markdown-header-face-5 (:height ,(pi--font-height pi-output-text-size)
-                                             :family ,pi-output-text-family)
-                                            markdown-header-face-5)
-                    (markdown-header-face-6 (:height ,(pi--font-height pi-output-text-size)
-                                             :family ,pi-output-text-family)
-                                            markdown-header-face-6)
-                    (markdown-code-face (:height ,(pi--font-height pi-output-code-size)
-                                         :family "Berkeley Mono")
-                                        markdown-code-face)
-                    (markdown-inline-code-face (:height ,(pi--font-height pi-output-inline-code-size)
-                                                :family "Berkeley Mono")
-                                               markdown-inline-code-face)
-                    (markdown-pre-face (:height ,(pi--font-height pi-output-code-size)
-                                        :family "Berkeley Mono")
-                                       markdown-pre-face)))
+      (pi--remap-output-faces)
       (font-lock-flush)
       (remove-overlays (point-min) (point-max) 'pi-code t)
       (pi--shrink-code-blocks)
