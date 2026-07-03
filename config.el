@@ -2342,6 +2342,96 @@ When QUIET is non-nil, skip user-facing startup errors."
   (or (when (project-current) (project-root (project-current)))
       default-directory))
 
+(defvar pi-output-buffer-name "*pi*")
+(defvar pi-output-window-height 0.33)
+(defvar pi-output-text-family "Inter Variable")
+(defvar pi-output-text-height 0.92)
+(defvar pi-output-code-height 0.78)
+(defvar pi-output-inline-code-height 0.72)
+
+(defun pi--shrink-code (start end height)
+  (let ((ov (make-overlay start end)))
+    (overlay-put ov 'pi-code t)
+    (overlay-put ov 'face `(:height ,height
+                            :family "Berkeley Mono"))))
+
+(defun pi--shrink-code-block (start end)
+  (pi--shrink-code start end pi-output-code-height))
+
+(defun pi--shrink-code-blocks ()
+  (save-excursion
+    (goto-char (point-min))
+    (while (re-search-forward "^```.*\n" nil t)
+      (let ((start (match-beginning 0)))
+        (if (re-search-forward "^```\\s-*$" nil t)
+            (pi--shrink-code-block start (match-end 0))
+          (pi--shrink-code-block start (point-max)))))))
+
+(defun pi--shrink-inline-code ()
+  (save-excursion
+    (goto-char (point-min))
+    (while (re-search-forward "`[^`\n]+`" nil t)
+      (pi--shrink-code (match-beginning 0)
+                       (match-end 0)
+                       pi-output-inline-code-height))))
+
+(defun pi--prepare-output-buffer (response)
+  (let ((buf (get-buffer-create pi-output-buffer-name)))
+    (with-current-buffer buf
+      (erase-buffer)
+      (insert response)
+      (markdown-mode)
+      (setq-local line-spacing 0)
+      (setq-local face-remapping-alist
+                  `((default (:height ,pi-output-text-height
+                              :family ,pi-output-text-family)
+                             default)
+                    (solaire-default-face (:height ,pi-output-text-height
+                                           :family ,pi-output-text-family)
+                                          solaire-default-face)
+                    (markdown-header-face (:height 1.0
+                                           :family ,pi-output-text-family)
+                                          markdown-header-face)
+                    (markdown-header-face-1 (:height 1.12
+                                             :family ,pi-output-text-family)
+                                            markdown-header-face-1)
+                    (markdown-header-face-2 (:height 1.08
+                                             :family ,pi-output-text-family)
+                                            markdown-header-face-2)
+                    (markdown-header-face-3 (:height 1.04
+                                             :family ,pi-output-text-family)
+                                            markdown-header-face-3)
+                    (markdown-header-face-4 (:height 1.0
+                                             :family ,pi-output-text-family)
+                                            markdown-header-face-4)
+                    (markdown-header-face-5 (:height 1.0
+                                             :family ,pi-output-text-family)
+                                            markdown-header-face-5)
+                    (markdown-header-face-6 (:height 1.0
+                                             :family ,pi-output-text-family)
+                                            markdown-header-face-6)
+                    (markdown-code-face (:height ,pi-output-code-height
+                                         :family "Berkeley Mono")
+                                        markdown-code-face)
+                    (markdown-inline-code-face (:height ,pi-output-inline-code-height
+                                                :family "Berkeley Mono")
+                                               markdown-inline-code-face)
+                    (markdown-pre-face (:height ,pi-output-code-height
+                                        :family "Berkeley Mono")
+                                       markdown-pre-face)))
+      (font-lock-flush)
+      (remove-overlays (point-min) (point-max) 'pi-code t)
+      (pi--shrink-code-blocks)
+      (pi--shrink-inline-code)
+      (goto-char (point-min)))
+    buf))
+
+(defun pi--display-output-buffer (buf)
+  (display-buffer buf
+                  `(display-buffer-in-side-window
+                    (side . bottom)
+                    (window-height . ,pi-output-window-height))))
+
 (defun pi-prompt-region (start end)
   "Send selected region to Pi with a prompt, replace selection with result."
   (interactive "r")
@@ -2412,12 +2502,8 @@ When QUIET is non-nil, skip user-facing startup errors."
                               (message "Pi: process error")
                             (with-current-buffer out
                               (let ((response (buffer-string)))
-                                (with-current-buffer (get-buffer-create "*pi*")
-                                  (erase-buffer) (insert response)
-                                  (markdown-mode) (goto-char (point-min)))
-                                (display-buffer "*pi*" '(display-buffer-in-side-window
-                                                         (side . bottom)
-                                                         (window-height . 0.4))))))
+                                (pi--display-output-buffer
+                                 (pi--prepare-output-buffer response)))))
                         (kill-buffer out)
                         (pi--finish)))
           :noquery t))))))
