@@ -2793,7 +2793,7 @@ become \"###\", and entries become markdown list items."
 ;;; PureScript / Alexandrite
 (with-eval-after-load 'eglot
   (add-to-list 'eglot-server-programs
-               '(purescript-mode . ("purescript-alexandrite" "--stdio" "--diagnostics-on-change"))))
+               '(purescript-mode . ("purescript-alexandrite" "--stdio"))))
 (add-hook 'purescript-mode-hook #'eglot-ensure)
 (add-hook 'purescript-mode-hook
           (lambda ()
