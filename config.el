@@ -2381,6 +2381,8 @@ When QUIET is non-nil, skip user-facing startup errors."
       (erase-buffer)
       (insert response)
       (markdown-mode)
+      (setq-local display-line-numbers nil)
+      (display-line-numbers-mode -1)
       (setq-local line-spacing 0)
       (setq-local face-remapping-alist
                   `((default (:height ,pi-output-text-height
