@@ -2615,7 +2615,7 @@ When QUIET is non-nil, skip user-facing startup errors."
     (add-to-list 'org-structure-template-alist template))
   (advice-add #'org-ctrl-c-ctrl-c :after #'my/org-refresh-pretties)
   (map! :leader
-        :desc "Org agenda" "o a" #'org-agenda
+        :desc "Org agenda" "o a a" #'org-agenda
         :desc "Org capture" "o c" #'org-capture
         :desc "Calendar" "o m" #'calendar
         :desc "Agenda to Markdown" "o e" #'my/org-agenda-to-markdown))
