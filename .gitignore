@@ -1,0 +1,4 @@
+# Compiled bytecode
+*.elc
+# Doom-local custom settings (auto-generated)
+custom.el

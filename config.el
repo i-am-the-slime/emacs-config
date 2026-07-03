@@ -6,12 +6,36 @@
 
 ;;; Theme & fonts
 (add-to-list 'custom-theme-load-path (expand-file-name "themes/" doom-user-dir))
-(setq doom-theme 'doom-wilmersdorf)
+(setq doom-theme 'doom-espresso)
+
+;;; Toggle light/dark theme — SPC t t
+(defvar my/light-theme 'doom-espresso
+  "Light theme to toggle to.")
+(defvar my/dark-theme 'doom-wilmersdorf
+  "Dark theme to toggle back to.")
+(defun my/toggle-theme ()
+  "Toggle between the dark and light theme."
+  (interactive)
+  (let ((next (if (eq (car custom-enabled-themes) my/light-theme)
+                  my/dark-theme
+                my/light-theme)))
+    (mapc #'disable-theme custom-enabled-themes)
+    (load-theme next t)))
+(map! :leader :desc "Toggle light/dark theme" "t t" #'my/toggle-theme)
+
+;;; modus-themes refinements
+(setq modus-themes-bold-constructs t
+      modus-themes-italic-constructs t
+      modus-themes-prompts '(italic bold)
+      modus-themes-org-blocks 'gray-background)
 
 (setq doom-font              (font-spec :family "Berkeley Mono" :size 14)
       doom-symbol-font       (font-spec :family "Berkeley Mono" :size 14)
       doom-variable-pitch-font (font-spec :family "Inter Variable" :size 14))
 (setq-default line-spacing 0.15)
+
+;;; Folding — use a clean ellipsis instead of the ugly [...] default
+(setq +fold-ellipsis " … ")
 
 ;;; Face overrides
 (custom-set-faces!
@@ -57,6 +81,141 @@
   `(shadow :foreground ,(doom-color 'base6))
   '(completions-annotations :inherit nil :foreground nil)
   '(file-name-shadow        :inherit nil :foreground nil))
+
+;;; SVG pill renderer — reusable for fold indicators, labels, icons, etc.
+;;; Emacs face :box can't do rounded corners, so we render SVG images.
+
+(defun my/svg-theme-tint ()
+  "Return (FILL . FG) colors — a 20% tint of the bg, theme-aware.
+FILL is darker on light themes, lighter on dark themes.
+FG is the comment-face color."
+  (let* ((bg  (or (ignore-errors (face-background 'default))
+                  (frame-parameter nil 'background-color)
+                  "#000000"))
+         (rgb (ignore-errors (color-name-to-rgb bg)))
+         (light-p (and rgb
+                       (> (+ (* 0.2126 (nth 0 rgb))
+                             (* 0.7152 (nth 1 rgb))
+                             (* 0.0722 (nth 2 rgb)))
+                          0.5)))
+         (fill (if light-p (doom-darken bg 0.20) (doom-lighten bg 0.20)))
+         (fg   (or (face-foreground 'font-lock-comment-face nil t)
+                   (if light-p "#505050" "#a0a0a0"))))
+    (cons fill fg)))
+
+(cl-defun my/svg-pill (&key text path dots fill fg height pad-x icon-scale margin)
+  "Return an SVG image spec for a rounded pill.
+
+One of TEXT (a string), PATH (SVG path data, 15×15), or DOTS (count of
+horizontal dots) can be supplied.  All visual params are optional:
+  FILL        — background color (default: theme-aware 20% tint)
+  FG          — foreground color (default: comment face)
+  HEIGHT      — pixel height (default: 2/3 of font height)
+  PAD-X       — horizontal padding inside pill, in char-widths (default: 1)
+  ICON-SCALE  — multiply icon/path size relative to pill height (default: 1.0)
+  MARGIN      — transparent space outside pill, in char-widths (default: 0)"
+  (require 'svg)
+  (let* ((char-h (default-font-height))
+         (char-w (default-font-width))
+         (h      (or height (/ (* char-h 2) 3)))
+         (px     (* (or pad-x 1) char-w))
+         (mx     (* (or margin 0) char-w))
+         (c      (my/svg-theme-tint))
+         (fill   (or fill (car c)))
+         (fg     (or fg   (cdr c)))
+         (svg    nil)
+         (w      0))
+    (cond
+     ;; Dots — draw N circles, compact and centered
+     (dots
+      (let* ((r    (/ h 7.0))              ; dot radius
+             (gap  (/ h 4.0))             ; gap between dots
+             (span (+ (* dots (* 2 r)) (* (1- dots) gap))) ; total dot width
+             (w    (+ span (* 2 px))))
+        (setq svg (svg-create (+ w (* 2 mx)) h))
+        (svg-rectangle svg mx 0 w h :rx (/ h 2) :ry (/ h 2) :fill fill)
+        (dotimes (i dots)
+          (let ((cx (+ mx px r (* i (+ (* 2 r) gap)))))
+            (svg-circle svg cx (/ h 2) r :fill fg)))))
+     ;; Icon path — scale a 15×15 path around its center, then position
+     (path
+      (let* ((s      (* (/ h 15.0) (or icon-scale 1.0)))
+             (icon-w (* 15 s)))
+        (setq w (+ icon-w (* 2 px))
+              svg (svg-create (+ w (* 2 mx)) h))
+        (svg-rectangle svg mx 0 w h :rx (/ h 2) :ry (/ h 2) :fill fill)
+        ;; Scale around icon center (7.5, 7.5), translate to pill center
+        (svg-node svg 'path
+                  :d path :fill fg
+                  :transform (format "translate(%f,%f) scale(%f) translate(%f,%f)"
+                                     (+ mx px (/ icon-w 2)) (/ h 2) s -7.5 -7.5))))
+     ;; Text label — render with SVG text, centered
+     (text
+      (let* ((font   (or (face-attribute 'default :family) "monospace"))
+             (fs     (floor (* h 0.75)))
+             (tw     (* (length text) char-w)))
+        (setq w (+ tw (* 2 px))
+              svg (svg-create (+ w (* 2 mx)) h))
+        (svg-rectangle svg mx 0 w h :rx (/ h 2) :ry (/ h 2) :fill fill)
+        (svg-text svg text
+                  :x (+ mx (/ w 2)) :y (/ h 2)
+                  :fill fg :font-family font :font-size fs
+                  :text-anchor "middle" :dominant-baseline "middle"))))
+    (svg-image svg :ascent 'center :mask nil)))
+
+;;; Fold indicator — three-dot pill
+(defvar my/fold-dots-path
+  "M3.625 7.5C3.625 8.12132 3.12132 8.625 2.5 8.625C1.87868 8.625 1.375 8.12132 1.375 7.5C1.375 6.87868 1.87868 6.375 2.5 6.375C3.12132 6.375 3.625 6.87868 3.625 7.5ZM8.625 7.5C8.625 8.12132 8.12132 8.625 7.5 8.625C6.87868 8.625 6.375 8.12132 6.375 7.5C6.375 6.87868 6.87868 6.375 7.5 6.375C8.12132 6.375 8.625 6.87868 8.625 7.5ZM12.5 8.625C13.1213 8.625 13.625 8.12132 13.625 7.5C13.625 6.87868 13.1213 6.375 12.5 6.375C11.8787 6.375 11.375 6.87868 11.375 7.5C11.375 8.12132 11.8787 8.625 12.5 8.625Z"
+  "SVG path data for three horizontal dots (15×15 icon).")
+
+(defun my/fold-pill-image (&optional _text)
+  "Return an SVG image spec for the fold indicator (three-dot pill)."
+  (my/svg-pill :dots 3 :pad-x 0.5 :margin 0.1))
+
+(defun my/fold-pill-mouse-toggle (event)
+  "Toggle the fold at the clicked position."
+  (interactive "e")
+  (mouse-set-point event)
+  (condition-case nil
+      (hs-toggle-hiding)
+    (error nil)))
+
+(defun my/fold-pill-ret-toggle ()
+  "Toggle the fold at point."
+  (interactive)
+  (condition-case nil
+      (hs-toggle-hiding)
+    (error nil)))
+
+(defvar my/fold-pill-keymap
+  (let ((map (make-sparse-keymap)))
+    (define-key map [mouse-1]      #'my/fold-pill-mouse-toggle)
+    (define-key map [down-mouse-1] #'my/fold-pill-mouse-toggle)
+    (define-key map (kbd "RET")    #'my/fold-pill-ret-toggle)
+    map)
+  "Keymap for fold pill overlays — click or RET to toggle.")
+
+(defun my/+fold-hideshow-set-up-overlay-fn (ov)
+  "Like the original, but display an SVG rounded pill instead of a text box."
+  (when (eq 'code (overlay-get ov 'hs))
+    (when (featurep 'vimish-fold)
+      (overlay-put ov 'before-string
+                   (propertize "…" 'display
+                               (list vimish-fold-indication-mode
+                                     'empty-line
+                                     'vimish-fold-fringe))))
+    (overlay-put ov 'display (my/fold-pill-image))
+    (overlay-put ov 'mouse-face 'highlight)
+    (overlay-put ov 'keymap my/fold-pill-keymap)
+    (overlay-put ov 'help-echo "mouse-1: toggle fold")))
+
+(with-eval-after-load 'hideshow
+  (advice-add '+fold-hideshow-set-up-overlay-fn :override
+              #'my/+fold-hideshow-set-up-overlay-fn))
+
+;; Org ellipsis — keep it clean (no box, just a dim char)
+(custom-set-faces!
+  '(org-ellipsis :inherit shadow :underline nil :box nil :background nil))
 
 ;; Markdown source typography
 (custom-set-faces!
@@ -135,18 +294,38 @@
   (add-hook 'before-save-hook #'my/markdown-format-tables nil t))
 
 (defun my/markdown-writing-width ()
-  "Keep Markdown source text to a comfortable centered measure."
-  (setq-local visual-fill-column-width 60)
-  (setq-local visual-fill-column-center-text t)
-  (visual-line-mode 1)
-  (visual-fill-column-mode 1))
+  "Keep Markdown source text soft-wrapped without a narrow centered measure."
+  (visual-line-mode 1))
 
 
 (after! markdown-mode
   (setq markdown-list-item-bullets '("❧"))
   (advice-add #'markdown-toggle-markup-hiding
               :after #'my/markdown-refresh-compact-pretties)
-  (add-hook 'doom-after-reload-hook #'my/markdown-compact-pretties-open-buffers))
+  (add-hook 'doom-after-reload-hook #'my/markdown-compact-pretties-open-buffers)
+  ;; Follow local links with gd (goto definition)
+  (set-lookup-handlers! '(markdown-mode gfm-mode)
+    :definition '(markdown-follow-thing-at-point :async t)
+    :file       '(markdown-follow-thing-at-point :async t)))
+
+;;; Go to definition in a side window (gD) — after Spacemacs
+(defun my/definition-other-window (identifier &optional arg)
+  "Jump to definition of IDENTIFIER in a vertical (side-by-side) split.
+Works with async lookup handlers by switching to the same buffer
+first, then jumping."
+  (interactive (list (doom-thing-at-point-or-region)
+                     current-prefix-arg))
+  (if (null identifier)
+      (user-error "Nothing under point")
+    (let ((pos (point))
+          (buf (current-buffer))
+          (new-win (split-window-right)))
+      (select-window new-win)
+      (switch-to-buffer buf)
+      (goto-char pos)
+      (+lookup/definition identifier arg))))
+
+(map! :n "gD" #'my/definition-other-window)
 
 ;; Minibuffer: consistently small text including typed y/n characters
 (add-hook 'minibuffer-setup-hook
@@ -394,19 +573,167 @@
 (require 'server)
 (unless (server-running-p) (server-start))
 
+(defvar my/--reopen-after-restart nil
+  "Temp file path holding the file+line to reopen after daemon restart.")
+
+(defun my/--reopen-after-restart ()
+  "Reopen the file saved before restart, then remove self from the hook."
+  (when (and my/--reopen-after-restart
+             (file-exists-p my/--reopen-after-restart))
+    (let ((data (with-temp-buffer
+                  (insert-file-contents my/--reopen-after-restart)
+                  (read (current-buffer)))))
+      (delete-file my/--reopen-after-restart)
+      (setq my/--reopen-after-restart nil)
+      (remove-hook 'server-after-make-frame-hook #'my/--reopen-after-restart)
+      (when (consp data)
+        (let ((file (car data))
+              (line (or (cdr data) 1)))
+          (when (file-exists-p file)
+            (run-with-timer
+             0.5 nil
+             (lambda ()
+               (find-file file)
+               (goto-char (point-min))
+               (forward-line (1- line))))))))))
+
 (defun my/restart-emacs-daemon ()
+  "Restart the Emacs daemon, reopening the current file+line in the new frame."
   (interactive)
-  (start-process "emacs-restart" nil "sh" "-c"
-                 "sleep 1 && emacs --daemon && emacsclient -n -c")
-  (kill-emacs))
+  (let* ((file (buffer-file-name))
+         (line (and file (line-number-at-pos (point))))
+         (tmp (make-temp-file "emacs-reopen-")))
+    (with-temp-file tmp
+      (prin1 (and file (cons file line)) (current-buffer)))
+    (setq my/--reopen-after-restart tmp)
+    (add-hook 'server-after-make-frame-hook #'my/--reopen-after-restart)
+    (start-process "emacs-restart" nil "sh" "-c"
+                   "sleep 1 && emacs --daemon && emacsclient -n -c")
+    (kill-emacs)))
 (map! :leader :desc "Restart Emacs daemon" "q R" #'my/restart-emacs-daemon)
 
+;;; Magit
+(after! magit
+  (remove-hook 'magit-status-sections-hook #'magit-insert-unpushed-to-pushremote)
+  (remove-hook 'magit-status-sections-hook #'magit-insert-unpushed-to-upstream-or-recent)
+  (remove-hook 'magit-status-sections-hook #'magit-insert-unpulled-from-pushremote)
+  (remove-hook 'magit-status-sections-hook #'magit-insert-unpulled-from-upstream)
+  (setq magit-auto-revert-mode nil)
+  (add-hook 'magit-status-mode-hook
+            (lambda ()
+              (when (string-prefix-p "/Users/mark/code/pedregal"
+                                     (expand-file-name default-directory))
+                (setq-local magit-status-headers-hook
+                            (remove #'magit-insert-tags-header
+                                    magit-status-headers-hook))
+                (setq-local magit-status-sections-hook
+                            (remove #'magit-insert-untracked-files
+                                    magit-status-sections-hook))))))
+
+(use-package! magit-delta
+  :after magit
+  :config
+  (magit-delta-mode +1))
+
+;;; Magit review mode — open file with sugar, dim unchanged regions
+(defvar-local my/review-overlays nil)
+
+(defun my/review-clear ()
+  "Remove review dimming from the current buffer."
+  (interactive)
+  (mapc #'delete-overlay my/review-overlays)
+  (setq my/review-overlays nil))
+
+(defun my/merge-line-ranges (ranges)
+  "Merge overlapping (start . end) line ranges."
+  (when ranges
+    (let* ((sorted (sort (mapcar #'copy-sequence ranges)
+                         (lambda (a b) (< (car a) (car b)))))
+           (result (list (car sorted))))
+      (dolist (r (cdr sorted))
+        (if (<= (car r) (1+ (cdar result)))
+            (setcdr (car result) (max (cdar result) (cdr r)))
+          (push r result)))
+      (nreverse result))))
+
+(defun my/magit-hunk-line-ranges ()
+  "Return new-file (start . end) line ranges for the file section at point."
+  (let* ((section (magit-current-section))
+         (file-sec (cl-loop for s = section then (oref s parent)
+                            while s
+                            when (eq (oref s type) 'file) return s))
+         (beg (if file-sec (oref file-sec start) (point-min)))
+         (end (if file-sec (oref file-sec end)   (point-max)))
+         ranges)
+    (save-excursion
+      (goto-char beg)
+      (while (re-search-forward
+              "^@@ -[0-9]+\\(?:,[0-9]+\\)? \\+\\([0-9]+\\)\\(?:,\\([0-9]+\\)\\)? @@"
+              end t)
+        (let* ((start (string-to-number (match-string 1)))
+               (count (string-to-number (or (match-string 2) "1"))))
+          (when (> count 0)
+            (push (cons start (+ start count -1)) ranges)))))
+    (nreverse ranges)))
+
+(defun my/review-dim-unchanged (ranges &optional context)
+  "Dim all lines in current buffer not within CONTEXT lines of any range."
+  (my/review-clear)
+  (when ranges
+    (let* ((ctx (or context 5))
+           (merged (my/merge-line-ranges
+                    (mapcar (lambda (r)
+                              (cons (max 1 (- (car r) ctx))
+                                    (+ (cdr r) ctx)))
+                            ranges)))
+           (current-line 1))
+      (save-excursion
+        (goto-char (point-min))
+        (dolist (r merged)
+          (let ((gap (- (car r) current-line)))
+            (when (> gap 0)
+              (let ((dim-start (point)))
+                (forward-line gap)
+                (let ((ov (make-overlay dim-start (point))))
+                  (overlay-put ov 'face 'shadow)
+                  (overlay-put ov 'priority 100)
+                  (push ov my/review-overlays)))
+              (setq current-line (car r))))
+          (let ((skip (- (cdr r) current-line -1)))
+            (when (> skip 0) (forward-line skip)))
+          (setq current-line (1+ (cdr r))))
+        (unless (eobp)
+          (let ((ov (make-overlay (point) (point-max))))
+            (overlay-put ov 'face 'shadow)
+            (overlay-put ov 'priority 100)
+            (push ov my/review-overlays)))))))
+
+(defun my/magit-review-file ()
+  "Open the file at point with sugar mode; dim lines outside changed hunks."
+  (interactive)
+  (let* ((ranges (my/magit-hunk-line-ranges))
+         (file   (magit-file-at-point t))
+         (path   (and file (expand-file-name file (magit-toplevel)))))
+    (unless path (user-error "No file at point"))
+    (pop-to-buffer (find-file-noselect path))
+    (when ranges
+      (my/review-dim-unchanged ranges)
+      (goto-char (point-min))
+      (forward-line (1- (caar ranges)))
+      (recenter 10))))
+
+(after! magit
+  (map! :map (magit-diff-mode-map magit-status-mode-map)
+        :n "V" #'my/magit-review-file))
+
 ;;; LSP
-(setq lsp-tailwindcss-skip-config-check t)
+(setq lsp-tailwindcss-skip-config-check t
+      lsp-tailwindcss-server-path "/opt/homebrew/bin/tailwindcss-language-server")
 (with-eval-after-load 'lsp-mode
   (setq lsp-file-watch-threshold 500
         lsp-enable-file-watchers nil
-        lsp-restart 'interactive))
+        lsp-restart 'interactive
+        lsp-log-io t))
 
 (advice-add 'y-or-n-p :around
             (lambda (orig prompt)
@@ -499,10 +826,11 @@
 (add-hook 'protobuf-mode-hook (lambda () (flycheck-mode -1)))
 
 ;;; TypeScript / TSX
-(add-to-list 'treesit-language-source-alist
-             '(typescript "https://github.com/tree-sitter/tree-sitter-typescript" "master" "typescript/src"))
-(add-to-list 'treesit-language-source-alist
-             '(tsx "https://github.com/tree-sitter/tree-sitter-typescript" "master" "tsx/src"))
+(when (boundp 'treesit-language-source-alist)
+  (add-to-list 'treesit-language-source-alist
+               '(typescript "https://github.com/tree-sitter/tree-sitter-typescript" "master" "typescript/src"))
+  (add-to-list 'treesit-language-source-alist
+               '(tsx "https://github.com/tree-sitter/tree-sitter-typescript" "master" "tsx/src")))
 (add-to-list 'auto-mode-alist '("\\.ts\\'" . typescript-ts-mode))
 (add-to-list 'auto-mode-alist '("\\.tsx\\'" . tsx-ts-mode))
 
@@ -818,6 +1146,96 @@ When QUIET is non-nil, skip user-facing startup errors."
       (user-error "Failed to start Pedregal graph: %s"
                   (or (plist-get result :error) "unknown error")))))
 
+(defun pedregal--graph-dependencies (graph)
+  "Return runtime dependencies for GRAPH from pedregal-lsp."
+  (let ((server (pedregal--current-server-wait)))
+    (unless server
+      (user-error "Pedregal LSP did not start"))
+    (let* ((result (eglot--request
+                    server
+                    :workspace/executeCommand
+                    `(:command "pedregal.graphDependencies" :arguments [,graph])))
+           (ok (plist-get result :ok)))
+      (unless (and ok (not (eq ok :json-false)))
+        (user-error "Failed to discover graph dependencies: %s"
+                    (or (plist-get result :error) "unknown error")))
+      (append (or (plist-get result :dependencies) []) nil))))
+
+(defvar pedregal-graph-start-config-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "C-c C-c") #'pedregal-graph-start-config-submit)
+    (define-key map (kbd "C-c C-k") #'kill-current-buffer)
+    map)
+  "Keymap for Pedregal graph start config buffers.")
+
+(defvar-local pedregal-start-config-graph nil
+  "Graph plist associated with a Pedregal graph start config buffer.")
+
+(define-derived-mode pedregal-graph-start-config-mode text-mode "Pedregal-Start"
+  "Mode for editing Pedregal graph start environment."
+  (setq-local comment-start "# "))
+
+(defun pedregal--graph-with-env (graph env)
+  "Return GRAPH plist with ENV hash-table attached."
+  (let ((copy (copy-sequence graph)))
+    (setq copy (plist-put copy :env env))
+    copy))
+
+(defun pedregal--parse-start-env-buffer ()
+  "Parse KEY=VALUE lines from the current start config buffer."
+  (let ((env (make-hash-table :test 'equal)))
+    (save-excursion
+      (goto-char (point-min))
+      (while (not (eobp))
+        (let ((line (string-trim (buffer-substring-no-properties
+                                  (line-beginning-position)
+                                  (line-end-position)))))
+          (when (and (not (string-empty-p line))
+                     (not (string-prefix-p "#" line))
+                     (string-match "\\`\\([^=[:space:]]+\\)=\\(.*\\)\\'" line))
+            (puthash (match-string 1 line) (match-string 2 line) env)))
+        (forward-line 1)))
+    env))
+
+(defun pedregal-graph-start-config-submit ()
+  "Start the graph described by the current Pedregal start config buffer."
+  (interactive)
+  (let ((graph pedregal-start-config-graph)
+        (env (pedregal--parse-start-env-buffer)))
+    (unless graph
+      (user-error "No graph is associated with this buffer"))
+    (pedregal--start-selected-graph (pedregal--graph-with-env graph env))))
+
+(defun pedregal--configure-and-start-selected-graph (graph)
+  "Open an editable start configuration for GRAPH."
+  (let* ((deps (pedregal--graph-dependencies graph))
+         (name (or (plist-get graph :name) "graph"))
+         (buffer (get-buffer-create (format "*Pedregal Start %s*" name))))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (format "# Graph: %s\n" name))
+        (insert "# Edit KEY=VALUE lines, then press C-c C-c to start. C-c C-k cancels.\n\n")
+        (dolist (dep deps)
+          (let ((kind (plist-get dep :kind))
+                (dep-name (plist-get dep :name))
+                (provider (plist-get dep :provider))
+                (local-default (plist-get dep :local_default))
+                (source (plist-get dep :source_file))
+                (line (plist-get dep :line)))
+            (cond
+             ((string= kind "env")
+              (insert (format "# %s provider at %s:%s\n" provider source line))
+              (insert (format "%s=%s\n\n"
+                              dep-name
+                              (or (getenv dep-name) local-default ""))))
+             ((string= kind "vault")
+              (insert (format "# vault %s required by %s at %s:%s\n"
+                              dep-name provider source line)))))))
+      (setq-local pedregal-start-config-graph graph)
+      (pedregal-graph-start-config-mode))
+    (pop-to-buffer buffer)))
+
 (defvar-local pedregal-graph-button-overlays nil
   "Inline graph start button overlays in the current buffer.")
 
@@ -1039,6 +1457,20 @@ When QUIET is non-nil, skip user-facing startup errors."
       `(:command "pedregal.listRunningGraphs" :arguments []))
      nil)))
 
+(defun pedregal--true-p (value)
+  "Return non-nil when VALUE is a true JSON/Lisp boolean."
+  (and value (not (eq value :json-false))))
+
+(defun pedregal--running-tunnels ()
+  "Return running Pedregal devbox tunnels from pedregal-lsp."
+  (let ((server (pedregal--current-server-wait)))
+    (append
+     (eglot--request
+      server
+      :workspace/executeCommand
+      `(:command "pedregal.listTunnels" :arguments []))
+     nil)))
+
 (defun pedregal--running-graph-label (graph)
   "Return completion label for running GRAPH."
   (format "%s  %s  %s  %s"
@@ -1054,6 +1486,17 @@ When QUIET is non-nil, skip user-facing startup errors."
       (plist-get graph :label)
       "?"))
 
+(defun pedregal--graph-services-label (graph)
+  "Return a compact service summary for GRAPH."
+  (let ((services (plist-get graph :services)))
+    (if services
+        (mapconcat #'identity
+                   (seq-filter (lambda (service)
+                                 (not (string-prefix-p "grpc." service)))
+                               services)
+                   ", ")
+      "")))
+
 (defun pedregal--choose-running-graph ()
   "Pick a running Pedregal graph."
   (let* ((graphs (pedregal--running-graphs))
@@ -1065,21 +1508,296 @@ When QUIET is non-nil, skip user-facing startup errors."
     (cdr (assoc (completing-read "Running Pedregal graph: " candidates nil t)
                 candidates))))
 
+(defvar-local pedregal-dashboard-graphs nil
+  "Last graph list rendered in the Pedregal dashboard.")
+
+(defvar-local pedregal-dashboard-tunnels nil
+  "Last tunnel list rendered in the Pedregal dashboard.")
+
+(defvar-local pedregal-dashboard-loading-graphs nil
+  "Non-nil while the Pedregal dashboard is loading graphs.")
+
+(defvar-local pedregal-dashboard-loading-tunnels nil
+  "Non-nil while the Pedregal dashboard is loading tunnels.")
+
+(defvar-local pedregal-dashboard-server nil
+  "Eglot server used by the Pedregal dashboard buffer.")
+
+(defconst pedregal-dashboard-buffer-name "*Pedregal Graphs*"
+  "Buffer name for the Pedregal graph dashboard.")
+
+(defun pedregal--dashboard-current-graph ()
+  "Return the Pedregal graph stored on the current dashboard line."
+  (or (get-text-property (point) 'pedregal-graph)
+      (save-excursion
+        (beginning-of-line)
+        (get-text-property (point) 'pedregal-graph))))
+
+(defun pedregal--dashboard-refresh ()
+  "Refresh the running Pedregal graph dashboard."
+  (interactive)
+  (pedregal--dashboard-refresh-async))
+
+(defun pedregal--dashboard-repaint ()
+  "Repaint the Pedregal dashboard from local async state."
+  (pedregal--render-running-graphs-dashboard
+   pedregal-dashboard-graphs
+   pedregal-dashboard-tunnels
+   pedregal-dashboard-loading-graphs
+   pedregal-dashboard-loading-tunnels))
+
+(defun pedregal--dashboard-refresh-async ()
+  "Refresh the Pedregal dashboard without blocking Emacs."
+  (let ((server (or pedregal-dashboard-server
+                    (pedregal--current-server-wait))))
+    (setq-local pedregal-dashboard-server server)
+    (setq-local pedregal-dashboard-graphs nil)
+    (setq-local pedregal-dashboard-tunnels nil)
+    (setq-local pedregal-dashboard-loading-graphs t)
+    (setq-local pedregal-dashboard-loading-tunnels t)
+    (pedregal--dashboard-repaint)
+    (jsonrpc-async-request
+     server
+     :workspace/executeCommand
+     `(:command "pedregal.listTunnels" :arguments [])
+     :success-fn
+     (lambda (result)
+       (when-let ((dashboard (get-buffer pedregal-dashboard-buffer-name)))
+         (with-current-buffer dashboard
+           (setq-local pedregal-dashboard-tunnels (append result nil))
+           (setq-local pedregal-dashboard-loading-tunnels nil)
+           (pedregal--dashboard-repaint))))
+     :error-fn
+     (lambda (error)
+       (when-let ((dashboard (get-buffer pedregal-dashboard-buffer-name)))
+         (with-current-buffer dashboard
+           (setq-local pedregal-dashboard-tunnels nil)
+           (setq-local pedregal-dashboard-loading-tunnels nil)
+           (message "Failed to list Pedregal tunnels: %s" error)
+           (pedregal--dashboard-repaint))))
+     :timeout 30)
+    (jsonrpc-async-request
+     server
+     :workspace/executeCommand
+     `(:command "pedregal.listRunningGraphs" :arguments [])
+     :success-fn
+     (lambda (result)
+       (when-let ((dashboard (get-buffer pedregal-dashboard-buffer-name)))
+         (with-current-buffer dashboard
+           (setq-local pedregal-dashboard-graphs (append result nil))
+           (setq-local pedregal-dashboard-loading-graphs nil)
+           (pedregal--dashboard-repaint))))
+     :error-fn
+     (lambda (error)
+       (when-let ((dashboard (get-buffer pedregal-dashboard-buffer-name)))
+         (with-current-buffer dashboard
+           (setq-local pedregal-dashboard-graphs nil)
+           (setq-local pedregal-dashboard-loading-graphs nil)
+           (message "Failed to list Pedregal graphs: %s" error)
+           (pedregal--dashboard-repaint))))
+     :timeout 60)))
+
+(defun pedregal--start-tunnel (cell)
+  "Start a managed devbox tunnel for CELL."
+  (let ((server (or pedregal-dashboard-server
+                    (pedregal--current-server-wait))))
+    (message "Starting devbox tunnel %s..." cell)
+    (jsonrpc-async-request
+     server
+     :workspace/executeCommand
+     `(:command "pedregal.startTunnel" :arguments [(:cell ,cell)])
+     :success-fn
+     (lambda (result)
+       (if (pedregal--true-p (plist-get result :ok))
+           (progn
+             (message "Devbox tunnel %s ready at %s"
+                      (plist-get result :cell)
+                      (or (plist-get result :address) "127.0.0.1:16001"))
+             (when (get-buffer pedregal-dashboard-buffer-name)
+               (with-current-buffer pedregal-dashboard-buffer-name
+                 (pedregal--dashboard-refresh))))
+         (message "Failed to start devbox tunnel: %s"
+                  (or (plist-get result :error) "unknown error"))))
+     :error-fn (lambda (error) (message "Failed to start devbox tunnel: %s" error))
+     :timeout-fn (lambda () (message "Timed out starting devbox tunnel %s" cell))
+     :timeout 120)))
+
+(defun pedregal--stop-tunnel (tunnel)
+  "Stop managed devbox TUNNEL."
+  (let* ((cell (or (plist-get tunnel :cell) "usw2"))
+         (result (ignore-errors
+                   (eglot--request
+                    (pedregal--current-server-wait)
+                    :workspace/executeCommand
+                   `(:command "pedregal.stopTunnel"
+                      :arguments [(:cell ,cell)])))))
+    (if (pedregal--true-p (plist-get result :ok))
+        (message "Stopped devbox tunnel %s" cell)
+      (user-error "Failed to stop devbox tunnel %s: %s"
+                  cell
+                  (or (plist-get result :error) "unknown error")))))
+
+(defun pedregal--dashboard-call ()
+  "Call the graph at point in the Pedregal dashboard."
+  (interactive)
+  (let ((graph (pedregal--dashboard-current-graph)))
+    (unless graph
+      (user-error "No Pedregal graph on this line"))
+    (pedregal--open-graph-request-buffer graph)))
+
+(defun pedregal--dashboard-kill ()
+  "Kill the graph at point in the Pedregal dashboard without prompting."
+  (interactive)
+  (let ((graph (pedregal--dashboard-current-graph)))
+    (unless graph
+      (user-error "No Pedregal graph on this line"))
+    (pedregal--stop-graph graph)
+    (pedregal--dashboard-refresh)))
+
+(defun pedregal--insert-dashboard-graph (graph)
+  "Insert one GRAPH row in the running graph dashboard."
+  (let* ((start (point))
+         (graph-id (pedregal--graph-id graph))
+         (managed (pedregal--true-p (plist-get graph :managed)))
+         (inferred (pedregal--true-p (plist-get graph :inferred)))
+         (status (or (plist-get graph :status) "?"))
+         (address (or (plist-get graph :server_address) "?"))
+         (target (or (plist-get graph :bazel_target) ""))
+         (ttl (plist-get graph :ttl_seconds))
+         (services (pedregal--graph-services-label graph)))
+    (insert (propertize graph-id 'face 'font-lock-function-name-face)
+            "\n")
+    (insert "  " (propertize status 'face (if managed 'success 'warning))
+            "  " address
+            (cond
+             (managed "  managed")
+             (inferred "  inferred from service")
+             (t "  guessed from port"))
+            "\n")
+    (when (not (string-empty-p target))
+      (insert "  " target "\n"))
+    (when (and managed (numberp ttl))
+      (insert "  stops in: " (format-seconds "%h hours %m minutes" ttl) "\n"))
+    (when (not (string-empty-p services))
+      (insert "  services: " services "\n"))
+    (insert "  ")
+    (insert-text-button
+     "[ Call ]"
+     'action (lambda (_button) (pedregal--open-graph-request-buffer graph))
+     'follow-link t
+     'help-echo "Open a request JSON buffer for this graph")
+    (insert "  ")
+    (insert-text-button
+     "[ Kill ]"
+     'action (lambda (_button)
+               (pedregal--stop-graph graph)
+               (pedregal--dashboard-refresh))
+     'follow-link t
+     'help-echo "Stop this graph without asking")
+    (insert "\n\n")
+    (add-text-properties start (point) `(pedregal-graph ,graph))))
+
+(defun pedregal--insert-dashboard-tunnel (tunnel)
+  "Insert one TUNNEL row in the Pedregal dashboard."
+  (let* ((cell (or (plist-get tunnel :cell) "?"))
+         (managed (pedregal--true-p (plist-get tunnel :managed)))
+         (status (or (plist-get tunnel :status) "?"))
+         (address (or (plist-get tunnel :address) "127.0.0.1:16001")))
+    (insert (propertize (format "Tunnel %s" cell) 'face 'font-lock-keyword-face) "\n")
+    (insert "  " (propertize status 'face (if managed 'success 'warning))
+            "  " address
+            (if managed "  managed" "  discovered")
+            "\n")
+    (when managed
+      (insert "  ")
+      (insert-text-button
+       "[ Kill ]"
+       'action (lambda (_button)
+                 (pedregal--stop-tunnel tunnel)
+                 (pedregal--dashboard-refresh))
+       'follow-link t
+       'help-echo "Stop this devbox tunnel without asking")
+      (insert "\n"))
+    (insert "\n")))
+
+(defun pedregal--render-running-graphs-dashboard
+    (graphs &optional tunnels loading-graphs loading-tunnels)
+  "Render GRAPHS and TUNNELS in the current buffer."
+  (setq-local header-line-format " Pedregal   r: refresh   c/RET: call graph   k: kill graph   q: close ")
+  (read-only-mode -1)
+  (special-mode)
+  (let ((inhibit-read-only t))
+    (erase-buffer)
+    (insert (propertize "Pedregal\n" 'face '(:height 1.4 :weight bold)))
+    (insert "Devbox tunnel uses 127.0.0.1:16001. Graph Runner ports 50051-50060 are scanned.\n\n")
+    (insert (propertize "Tunnels\n" 'face '(:weight bold)))
+    (cond
+     (loading-tunnels
+      (insert "Loading tunnels...\n\n"))
+     (tunnels
+        (dolist (tunnel tunnels)
+          (pedregal--insert-dashboard-tunnel tunnel)))
+     (t
+       (insert "  ")
+       (insert-text-button
+        "[ Start usw2 ]"
+        'action (lambda (_button)
+                  (pedregal--start-tunnel "usw2"))
+        'follow-link t)
+       (insert "  ")
+       (insert-text-button
+        "[ Start euw1 ]"
+        'action (lambda (_button)
+                  (pedregal--start-tunnel "euw1"))
+        'follow-link t)
+       (insert "\n\n")))
+    (insert (propertize "Graphs\n" 'face '(:weight bold)))
+    (cond
+     (loading-graphs
+      (insert "Loading running graphs...\n\n"))
+     (graphs
+      (dolist (graph graphs)
+        (pedregal--insert-dashboard-graph graph)))
+     (t
+       (insert "No running Pedregal graphs found.\n\n")
+       (insert-text-button
+        "[ Refresh ]"
+        'action (lambda (_button) (pedregal--dashboard-refresh))
+        'follow-link t)))
+    (goto-char (point-min)))
+  (local-set-key (kbd "r") #'pedregal--dashboard-refresh)
+  (local-set-key (kbd "g") #'pedregal--dashboard-refresh)
+  (local-set-key (kbd "c") #'pedregal--dashboard-call)
+  (local-set-key (kbd "RET") #'pedregal--dashboard-call)
+  (local-set-key (kbd "k") #'pedregal--dashboard-kill)
+  (local-set-key (kbd "q") #'quit-window)
+  (when (fboundp 'evil-local-set-key)
+    (evil-local-set-key 'normal (kbd "r") #'pedregal--dashboard-refresh)
+    (evil-local-set-key 'normal (kbd "g r") #'pedregal--dashboard-refresh)
+    (evil-local-set-key 'normal (kbd "c") #'pedregal--dashboard-call)
+    (evil-local-set-key 'normal (kbd "RET") #'pedregal--dashboard-call)
+    (evil-local-set-key 'normal (kbd "k") #'pedregal--dashboard-kill)
+    (evil-local-set-key 'normal (kbd "q") #'quit-window))
+  (read-only-mode 1))
+
 (defun pedregal-list-running-graphs ()
-  "Show running Pedregal graphs."
+  "Show running Pedregal graphs in a full-window dashboard."
   (interactive)
   (with-current-buffer (pedregal--command-buffer)
     (unless (pedregal--eglot-active-p)
       (pedregal--start-eglot nil))
-    (let ((graphs (pedregal--running-graphs)))
-      (if (not graphs)
-          (message "No Pedregal graphs are running in this LSP session")
-        (with-current-buffer (get-buffer-create "*Pedregal Running Graphs*")
-          (erase-buffer)
-          (dolist (graph graphs)
-            (insert (pedregal--running-graph-label graph) "\n"))
-          (goto-char (point-min))
-          (display-buffer (current-buffer)))))))
+    (let ((server (pedregal--current-server-wait)))
+      (with-current-buffer (get-buffer-create pedregal-dashboard-buffer-name)
+        (setq-local pedregal-dashboard-server server)
+        (setq-local pedregal-dashboard-graphs nil)
+        (setq-local pedregal-dashboard-tunnels nil)
+        (setq-local pedregal-dashboard-loading-graphs nil)
+        (setq-local pedregal-dashboard-loading-tunnels nil)
+        (pedregal--render-running-graphs-dashboard nil nil nil nil)
+        (switch-to-buffer (current-buffer))
+        (delete-other-windows)
+        (when server
+          (pedregal--dashboard-refresh-async))))))
 
 (defvar-local pedregal-request-graph nil
   "Running graph associated with this Pedregal request buffer.")
@@ -1098,9 +1816,20 @@ When QUIET is non-nil, skip user-facing startup errors."
     (read-only-mode -1)
     (pedregal--ensure-local-keymap)
     (erase-buffer)
+    (when (plist-get result :diagnostic)
+      (insert "Diagnostic:\n" (plist-get result :diagnostic) "\n\n"))
+    (when (plist-get result :selected_service)
+      (insert "Selected service:\n" (plist-get result :selected_service) "\n\n"))
+    (when (plist-get result :available_services)
+      (insert "Available services:\n")
+      (dolist (service (plist-get result :available_services))
+        (insert "- " service "\n"))
+      (insert "\n"))
     (insert "Command:\n" (or (plist-get result :command) "") "\n\n")
     (insert "STDOUT:\n" (or (plist-get result :stdout) "") "\n\n")
     (insert "STDERR:\n" (or (plist-get result :stderr) "") "\n")
+    (when (plist-get result :log_tail)
+      (insert "\nGraph log tail:\n" (plist-get result :log_tail) "\n"))
     (goto-char (point-min))
     (when (fboundp 'evil-local-set-key)
       (evil-local-set-key 'normal (kbd "q") #'quit-window))
@@ -1127,6 +1856,8 @@ When QUIET is non-nil, skip user-facing startup errors."
      :workspace/executeCommand
      `(:command "pedregal.callGraph"
        :arguments [(:graph_id ,(plist-get graph :graph_id)
+                    :server_address ,(plist-get graph :server_address)
+                    :port ,(plist-get graph :port)
                     :request_json ,json)])
      :success-fn
      (lambda (result)
@@ -1360,10 +2091,7 @@ When QUIET is non-nil, skip user-facing startup errors."
         (insert-text-button
          "[ Kill ]"
          'action (lambda (_button)
-                   (when (yes-or-no-p
-                          (format "Kill Pedregal graph %s? "
-                                  (pedregal--graph-id graph)))
-                     (pedregal--kill-graph-from-controls graph)))
+                   (pedregal--kill-graph-from-controls graph))
          'follow-link t
          'help-echo "Stop this local graph process"))
       (goto-char (point-min))
@@ -1372,9 +2100,7 @@ When QUIET is non-nil, skip user-facing startup errors."
        (kbd "k")
        (lambda ()
          (interactive)
-         (when (yes-or-no-p
-                (format "Kill Pedregal graph %s? " (pedregal--graph-id graph)))
-           (pedregal--kill-graph-from-controls graph))))
+         (pedregal--kill-graph-from-controls graph)))
       (local-set-key (kbd "q") #'quit-window)
       (when (fboundp 'evil-local-set-key)
         (evil-local-set-key
@@ -1384,9 +2110,7 @@ When QUIET is non-nil, skip user-facing startup errors."
          'normal (kbd "k")
          (lambda ()
            (interactive)
-           (when (yes-or-no-p
-                  (format "Kill Pedregal graph %s? " (pedregal--graph-id graph)))
-             (pedregal--kill-graph-from-controls graph))))
+           (pedregal--kill-graph-from-controls graph)))
         (evil-local-set-key 'normal (kbd "q") #'quit-window))
       (read-only-mode 1))
     (display-buffer buffer)
@@ -1422,8 +2146,17 @@ When QUIET is non-nil, skip user-facing startup errors."
           (user-error "No Pedregal graphs available yet; indexing may still be running")
         (let ((choice (completing-read "Pedregal graph: " candidates nil t)))
           (unless (string-empty-p choice)
-            (pedregal--start-selected-graph
+            (pedregal--configure-and-start-selected-graph
              (cdr (assoc choice candidates)))))))))
+
+(defun pedregal-start-tunnel ()
+  "Start a Pedregal devbox tunnel."
+  (interactive)
+  (with-current-buffer (pedregal--command-buffer)
+    (unless (pedregal--eglot-active-p)
+      (pedregal--start-eglot nil))
+    (pedregal--start-tunnel
+     (completing-read "Devbox cell: " '("usw2" "euw1" "cell1") nil nil nil nil "usw2"))))
 
 (defun pedregal-eglot-ensure ()
   "Auto-start pedregal-lsp for files in the Pedregal checkout."
@@ -1439,6 +2172,8 @@ When QUIET is non-nil, skip user-facing startup errors."
 (map! :leader :desc "Start Pedregal LSP" "C P" #'pedregal-eglot)
 (map! :leader :desc "Start Pedregal graph" "c G" #'pedregal-start-graph)
 (map! :leader :desc "Start Pedregal graph" "C G" #'pedregal-start-graph)
+(map! :leader :desc "Start Pedregal devbox tunnel" "c T" #'pedregal-start-tunnel)
+(map! :leader :desc "Start Pedregal devbox tunnel" "C T" #'pedregal-start-tunnel)
 (map! :leader :desc "Refresh Pedregal graph buttons" "c B" #'pedregal-refresh-graph-buttons)
 (map! :leader :desc "Refresh Pedregal graph buttons" "C B" #'pedregal-refresh-graph-buttons)
 (map! :leader :desc "List running Pedregal graphs" "c L" #'pedregal-list-running-graphs)
@@ -1794,7 +2529,61 @@ When QUIET is non-nil, skip user-facing startup errors."
   (map! :leader
         :desc "Org agenda" "o a" #'org-agenda
         :desc "Org capture" "o c" #'org-capture
-        :desc "Calendar" "o m" #'calendar))
+        :desc "Calendar" "o m" #'calendar
+        :desc "Agenda to Markdown" "o e" #'my/org-agenda-to-markdown))
+
+;;; Export the agenda to a Markdown file on demand
+(defun my/org-agenda-to-markdown (file &optional keys)
+  "Write an agenda view to FILE as structured Markdown.
+
+KEYS selects the `org-agenda' command to run (defaults to \"w\",
+my weekly review).  Section headers become \"##\", day dates
+become \"###\", and entries become markdown list items."
+  (interactive
+   (list (read-file-name "Write agenda (Markdown) to: "
+                         "~/org/" nil nil
+                         (format-time-string "agenda-%Y-%m-%d.md"))
+         "w"))
+  (let ((keys (or keys "w"))
+        (org-agenda-sticky nil)
+        (org-agenda-window-setup 'current-window)
+        lines)
+    (save-window-excursion
+      (org-agenda nil keys)
+      (let ((buf (get-buffer org-agenda-buffer-name)))
+        (when buf
+          (with-current-buffer buf
+            (goto-char (point-min))
+            (while (not (eobp))
+              (let* ((bol (point))
+                     (eol (save-excursion (end-of-line) (point)))
+                     (text (buffer-substring-no-properties bol eol)))
+                (cond
+                 ((string-empty-p text)
+                  (push "" lines))
+                 ((get-text-property bol 'org-agenda-structural-header)
+                  (push (concat "## " text) lines))
+                 ((get-text-property bol 'org-agenda-date-header)
+                  (push (concat "### " text) lines))
+                 ((or (get-text-property bol 'org-hd-marker)
+                      (get-text-property bol 'org-marker))
+                  (push (concat "- "
+                                (replace-regexp-in-string
+                                 "\\`[ \t]+" "" text))
+                        lines))
+                 (t
+                  (push text lines))))
+              (forward-line 1))))))
+    (if lines
+        (progn
+          (with-temp-file file
+            (insert (concat "# Agenda — "
+                            (format-time-string "%Y-%m-%d")
+                            "\n\n"))
+            (insert (string-join (nreverse lines) "\n"))
+            (insert "\n"))
+          (message "Markdown agenda written to %s" file))
+      (user-error "No agenda buffer produced"))))
 
 (use-package! org-modern
   :after org
@@ -1882,3 +2671,148 @@ When QUIET is non-nil, skip user-facing startup errors."
 (after! purescript-mode
   (map! :map purescript-mode-map
         :i "RET" #'purescript-newline-and-indent))
+
+;; Ensure Go toolchain binaries (dlv, bufls, etc.) are on exec-path.
+;; Emacs daemon launched outside a shell doesn't inherit ~/.zshrc PATH.
+(add-to-list 'exec-path (expand-file-name "~/go/bin"))
+(add-to-list 'exec-path "/usr/local/go/bin")
+(setenv "PATH" (concat (expand-file-name "~/go/bin")
+                       ":/usr/local/go/bin:"
+                       (getenv "PATH")))
+
+
+;; graph-runner build/test shortcuts (C-c g / C-c G)
+(load! "lisp/gr")
+
+;;; --- dape (DAP client) -------------------------------------------------
+;; Replaces the old Delve-in-a-term-buffer workflow.  `SPC m D' (in a Go
+;; buffer under ~/code/graph-runner) launches `dape' with the `gr' preset.
+(use-package! dape
+  :after go-mode
+  :config
+  ;; Info buffers stacked on the right.
+  (setq dape-buffer-window-arrangement 'right)
+  ;; `dlv debug ./cmd/gr' triggers a full Go build that can take 30s+
+  ;; on a cold cache; the default 15s timeout is too short.
+  (setq dape-request-timeout 120)
+  ;; Toggle breakpoints from any buffer with mouse-1 in the fringe.
+  (dape-breakpoint-global-mode +1)
+  ;; Wipe built-in configs (bashdb, cpptools, debugpy, flutter, gdb, godot,
+  ;; ruby, etc.) — keep only our own.
+  (setq dape-configs nil)
+  ;; Smaller fixed font in dape info buffers (locals, stack, etc.)
+  (add-hook 'dape-info-parent-mode-hook
+            (defun my/dape-small-font ()
+              (buffer-face-set :height 100)))
+  ;; Small font in gr-run comint buffer
+  (add-hook 'comint-mode-hook
+            (defun my/comint-small-font ()
+              (when (string-prefix-p "*gr-" (buffer-name))
+                (buffer-face-set :height 110))))
+  ;; Evil leader bindings under SPC d (debug prefix).
+  (map! :leader
+        :desc "Debug"                  :prefix "d"
+        :desc "Start dape (gr-launch)"   "d" #'my/gr-launch
+        :desc "Toggle breakpoint"       "b" #'dape-breakpoint-toggle
+        :desc "Log breakpoint"          "l" #'dape-breakpoint-log
+        :desc "Conditional breakpoint"  "C" #'dape-breakpoint-expression
+        :desc "Hit-count breakpoint"    "H" #'dape-breakpoint-hits
+        :desc "Function breakpoint"    "F" #'dape-breakpoint-function
+        :desc "Remove breakpoint"      "B" #'dape-breakpoint-remove-at-point
+        :desc "Clear all breakpoints"  "X" #'dape-breakpoint-remove-all
+        :desc "Continue"               "c" #'dape-continue
+        :desc "Next (step over)"       "n" #'dape-next
+        :desc "Step into"              "i" #'dape-step-in
+        :desc "Step out"               "o" #'dape-step-out
+        :desc "Pause"                  "p" #'dape-pause
+        :desc "Restart session"        "r" #'dape-restart
+        :desc "Quit session"           "q" #'dape-quit
+        :desc "Kill session"           "k" #'dape-kill
+        :desc "Watch expression"       "w" #'dape-watch-dwim
+        :desc "Evaluate expression"   "e" #'dape-evaluate-expression
+        :desc "Stack frame up"         "u" #'dape-stack-select-up
+        :desc "Stack frame down"       "j" #'dape-stack-select-down))
+
+;;; treemacs: tolerate non-project buffers ------------------------------------
+;; Doom's `+treemacs/toggle' only checks the *current* buffer's project. When
+;; invoked from the dashboard, *scratch*, or *Messages* (whose default-directory
+;; is ~), detection returns home/nil and it restores the last treemacs session
+;; instead of the repo you're working in. This override falls back to the most
+;; recent file-visiting buffer's project before giving up.
+
+(defun my/treemacs-project-root ()
+  "Find a project root for the current context.
+Prefer the current buffer's project; if that resolves to nil or home, use the
+most recently visited file buffer's project root."
+  (or (let ((p (treemacs--find-current-user-project)))
+        (and p (not (file-equal-p p "~")) p))
+      (cl-loop for buf in (buffer-list)
+               for file = (buffer-local-value 'buffer-file-name buf)
+               when (and file (file-exists-p file))
+               thereis (let ((default-directory (file-name-directory file)))
+                         (when-let ((proj (project-current)))
+                           (project-root proj))))))
+
+(defun +treemacs/toggle ()
+  "Initialize or toggle treemacs, tolerating non-project buffers.
+Overrides Doom's default: instead of restoring the last treemacs session when
+the current buffer has no project, fall back to the most recent file buffer's
+project root."
+  (interactive)
+  (require 'treemacs)
+  (pcase (treemacs-current-visibility)
+    (`visible (delete-window (treemacs-get-local-window)))
+    (_ (if-let ((root (my/treemacs-project-root)))
+           (let ((default-directory root))
+             (treemacs-add-and-display-current-project-exclusively))
+         (message "No project in any live buffer; opening last treemacs session")
+         (treemacs)))))
+
+;;; pi-coding-agent — start/focus the session from anywhere.
+;; Uses the `SPC a` (AI) prefix, which is free in this config.
+;; Ensure autoloads are registered even after a bare config reload
+;; (straight only loads them at daemon startup).
+(unless (commandp 'pi-coding-agent)
+  (load "pi-coding-agent-autoloads" nil t))
+(map! :leader
+      (:prefix-map ("a" . "ai")
+       (:prefix ("i" . "pi")
+        :desc "Start / focus session"   "a" #'pi-coding-agent
+        :desc "Send prompt"            "s" #'pi-coding-agent-send
+        :desc "Abort"                  "k" #'pi-coding-agent-abort
+        :desc "Toggle session windows" "t" #'pi-coding-agent-toggle
+        :desc "New session"            "n" #'pi-coding-agent-new-session
+        :desc "Resume a session"        "r" #'pi-coding-agent-resume-session
+        :desc "Open session file"      "o" #'pi-coding-agent-open-session-file
+        :desc "Compact context"        "c" #'pi-coding-agent-compact
+        :desc "Fork from prompt"        "f" #'pi-coding-agent-fork
+        :desc "Export to HTML"         "e" #'pi-coding-agent-export-html
+        :desc "Reload pi process"      "R" #'pi-coding-agent-reload
+        :desc "Menu"                   "m" #'pi-coding-agent-menu
+        :desc "Install grammars"       "g" #'pi-coding-agent-install-grammars)))
+
+;; Enter sends the prompt; S-RET / C-j insert a newline.
+;; Local-leader (`,`) mirrors the most common actions.
+(after! pi-coding-agent
+  (map! :map pi-coding-agent-input-mode-map
+        :i "RET"      #'pi-coding-agent-send
+        :i "<return>" #'pi-coding-agent-send
+        :i "S-RET"   #'(lambda () (interactive) (insert "\n"))
+        :i "<S-return>" #'(lambda () (interactive) (insert "\n"))
+        :i "C-j"      #'(lambda () (interactive) (insert "\n")))
+  (define-key pi-coding-agent-input-mode-map (kbd ", s") #'pi-coding-agent-send)
+  (define-key pi-coding-agent-input-mode-map (kbd ", k") #'pi-coding-agent-abort)
+  (define-key pi-coding-agent-chat-mode-map   (kbd ", s") #'pi-coding-agent-send)
+  (define-key pi-coding-agent-chat-mode-map   (kbd ", k") #'pi-coding-agent-abort))
+
+;;; Rainbow delimiters — colourised bracket matching
+(add-hook 'prog-mode-hook #'rainbow-delimiters-mode)
+(add-hook 'text-mode-hook #'rainbow-delimiters-mode)
+
+;;; pi-coding-agent — shrink the chat buffer to a tiny font.
+;; The chat mode derives from `md-ts-mode', so the pretty Markdown
+;; rendering stays; only the base face height is remapped per buffer.
+(defun my/pi-chat-tiny-font ()
+  "Shrink `default' face in pi-coding-agent chat buffers."
+  (face-remap-add-relative 'default :height 100)) ; ~10pt from a 14pt base
+(add-hook 'pi-coding-agent-chat-mode-hook #'my/pi-chat-tiny-font)

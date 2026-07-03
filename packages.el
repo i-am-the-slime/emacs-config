@@ -54,11 +54,12 @@
 ;; (unpin! t)
 
 (package! gotham-theme)
+(package! rainbow-delimiters)
 (package! treemacs-nerd-icons :disable t)
 
 (package! nerd-svg-icons
   :recipe (:host github :repo "liushihao456/nerd-svg-icons"
-           :files ("*.el" "data" "svg"))
+           :files ("*.el" "data/*.el" "svg"))
   :pin "be5f0555a00e342636f3b37a5f50dc950dd5b2bb")
 
 
@@ -76,3 +77,12 @@
 
 (package! xwidget-webkit-vimium
   :recipe (:host github :repo "jadestrong/xwidget-webkit-vimium"))
+
+(package! magit-delta)
+
+(package! dape
+  :recipe (:host github :repo "svaante/dape"))
+
+;; Emacs frontend for the pi coding agent CLI (https://pi.dev).
+;; On MELPA; Doom's straight recipes resolve it automatically.
+(package! pi-coding-agent)

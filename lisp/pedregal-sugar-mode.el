@@ -239,6 +239,15 @@ Uses all children (named + unnamed) so anonymous nil nodes are included."
       (push (treesit-node-child node i t) children))
     (nreverse children)))
 
+(defun pedregal-sugar--leading-tabs (pos)
+  "Count leading tab characters on the line containing POS."
+  (save-excursion
+    (goto-char pos)
+    (beginning-of-line)
+    (let ((start (point)))
+      (skip-chars-forward "\t")
+      (- (point) start))))
+
 (defun pedregal-sugar--make-invis-ov (start end)
   (let ((ov (make-overlay start end nil t nil)))
     (overlay-put ov 'pedregal-sugar t)
@@ -2209,6 +2218,376 @@ parenthesized_expression wrapping a unary_expression (*Impl), argument is nil."
   :build-fn     #'pedregal-sugar--build-make-slice-entry
   :ov-indices   '(5 6)
   :rehide-fn    #'pedregal-sugar--rehide-make-slice))
+
+;;; ── Pattern: flat-map-value ────────────────────────────────────────────────
+;;
+;; Collapses a return future.FlatMapValue/MapValue call into do-notation:
+;;
+;;   return future.FlatMapValue(ctx, EXPR,
+;;       func(ctx context.Context, sp TYPE) RetType {
+;;           STMT1
+;;           STMT2
+;;       })
+;;
+;; Renders as:
+;;
+;;   sp <- EXPR
+;;   STMT1
+;;   STMT2
+;;
+;; Only fires when the call is the sole return value of a return_statement.
+;; Also handles MapValue, FlatMapResult, MapResult.
+;;
+;; Entry:  [zone-start zone-end ret-start expr-start expr-end block-start block-end last-stmt-end call-end var-text ov-prefix ov-func-sig ov-adjustments]
+;;           0          1        2         3           4        5           6         7             8        9         10        11          12 (list)
+
+(defvar-local pedregal-sugar--flat-map-value nil)
+(defvar-local pedregal-sugar--flat-map-value-revealed nil)
+
+(defconst pedregal-sugar--flat-map-fns
+  '("FlatMapValue" "MapValue" "FlatMapResult" "MapResult"))
+
+(defun pedregal-sugar--flat-map-find-binding-stmt (call-node)
+  "Return (decl lhs-ident) when CALL-NODE is the sole RHS of a short_var_declaration
+with exactly one LHS identifier, else nil."
+  (let* ((parent (treesit-node-parent call-node))
+         (decl
+          (cond
+           ((and parent (string= (treesit-node-type parent) "short_var_declaration"))
+            parent)
+           ((and parent (string= (treesit-node-type parent) "expression_list"))
+            (let* ((rhs-kids (pedregal-sugar--node-children parent))
+                   (gp       (treesit-node-parent parent)))
+              (when (and (= (length rhs-kids) 1)
+                         gp (string= (treesit-node-type gp) "short_var_declaration"))
+                gp))))))
+    (when decl
+      (let* ((lhs  (treesit-node-child-by-field-name decl "left"))
+             (kids (when lhs (pedregal-sugar--node-children lhs))))
+        (when (and kids (= (length kids) 1)
+                   (string= (treesit-node-type (car kids)) "identifier"))
+          (list decl (car kids)))))))
+
+(defun pedregal-sugar--flat-map-find-return-stmt (call-node)
+  "Return the enclosing return_statement if CALL-NODE is its sole return value, else nil."
+  (let ((parent (treesit-node-parent call-node)))
+    (cond
+     ((and parent (string= (treesit-node-type parent) "return_statement"))
+      parent)
+     ((and parent (string= (treesit-node-type parent) "expression_list"))
+      (let* ((el-named (pedregal-sugar--node-children parent))
+             (gp       (treesit-node-parent parent)))
+        (when (and (= (length el-named) 1)
+                   gp (string= (treesit-node-type gp) "return_statement"))
+          gp))))))
+
+(defun pedregal-sugar--future-map-call-p (node)
+  "Return non-nil when NODE is future.MapValue/FlatMapValue style call."
+  (when (and node (string= (treesit-node-type node) "call_expression"))
+    (let ((fn (treesit-node-child-by-field-name node "function")))
+      (when (and fn (string= (treesit-node-type fn) "selector_expression"))
+        (let* ((operand (treesit-node-child-by-field-name fn "operand"))
+               (field   (treesit-node-child-by-field-name fn "field"))
+               (op-text (when operand (pedregal-sugar--node-text operand)))
+               (fn-text (when field (pedregal-sugar--node-text field))))
+          (and (string= op-text "future")
+               (member fn-text pedregal-sugar--flat-map-fns)))))))
+
+(defun pedregal-sugar--future-map-value-param (func-node)
+  "Return the value parameter identifier from FUNC-NODE's callback."
+  (let* ((params (treesit-node-child-by-field-name func-node "parameters"))
+         (param-kids (when params (pedregal-sugar--node-children params))))
+    (when (= (length param-kids) 2)
+      (cl-find-if
+       (lambda (child)
+         (and (string= (treesit-node-type child) "identifier")
+              (not (member (pedregal-sugar--node-text child) '("ctx" "_")))))
+       (pedregal-sugar--node-children (nth 1 param-kids))))))
+
+(defun pedregal-sugar--scan-flat-map-value (root)
+  (let (result (stack (list root)))
+    (while stack
+      (let* ((node (pop stack))
+             (type (treesit-node-type node)))
+        (when (and (string= type "call_expression")
+                   (pedregal-sugar--future-map-call-p node))
+          (let* ((args      (treesit-node-child-by-field-name node "arguments"))
+                 (arg-kids  (when args (pedregal-sugar--node-children args)))
+                 (ctx-node  (nth 0 arg-kids))
+                 (expr-node (nth 1 arg-kids))
+                 (func-node (nth 2 arg-kids)))
+            (when (and (= (length arg-kids) 3)
+                       ctx-node expr-node func-node
+                       (string= (treesit-node-type ctx-node) "identifier")
+                       (member (pedregal-sugar--node-text ctx-node) '("ctx" "_"))
+                       (string= (treesit-node-type func-node) "func_literal"))
+              (let* ((var-ident  (pedregal-sugar--future-map-value-param func-node))
+                     (block      (treesit-node-child-by-field-name func-node "body"))
+                     (ret-stmt   (pedregal-sugar--flat-map-find-return-stmt node))
+                     (bind-info  (unless ret-stmt
+                                   (pedregal-sugar--flat-map-find-binding-stmt node))))
+                (cond
+                 ((and var-ident block ret-stmt)
+                  (push (list ret-stmt node expr-node var-ident block nil) result))
+                 ((and var-ident block bind-info)
+                  (push (list (nth 0 bind-info) node expr-node var-ident block t)
+                        result)))))))
+        (let ((count (treesit-node-child-count node t)))
+          (dotimes (i count)
+            (push (treesit-node-child node i t) stack)))))
+    result))
+
+(defun pedregal-sugar--flat-map-make-ovs (ret-start expr-start expr-end
+                                           block-start block-node
+                                           last-stmt-end call-end var-text
+                                           &optional is-binding)
+  (let* ((ov-prefix
+          ;; Return case: keep `return ` visible, cover only `future.FlatMapValue(ctx, `.
+          ;; Binding case: cover entire `NAME := future.FlatMapValue(ctx, ` from the start.
+          (let ((ov (make-overlay (if is-binding ret-start (+ ret-start 7))
+                                  expr-start nil t nil)))
+            (overlay-put ov 'pedregal-sugar t)
+            (overlay-put ov 'display
+                         (concat var-text
+                                 (propertize " <- " 'face 'pedregal-sugar-muted-face)))
+            (overlay-put ov 'evaporate t)
+            ov))
+         ;; Hide `,\n\t\tfunc(ctx context.Context, sp TYPE) RetType {`
+         (ov-func-sig (pedregal-sugar--make-invis-ov expr-end (1+ block-start)))
+         ;; Hide extra leading tabs from each body statement down to the ret-start indent level
+         (stmt-nodes (when block-node (pedregal-sugar--node-children block-node)))
+         (ret-tabs   (pedregal-sugar--leading-tabs ret-start))
+         (indent-ovs (delq nil
+                           (mapcar (lambda (stmt)
+                                     (let* ((start  (treesit-node-start stmt))
+                                            (hide-n (- (pedregal-sugar--leading-tabs start) ret-tabs)))
+                                       (when (and (> hide-n 0) (>= start hide-n))
+                                         (pedregal-sugar--make-invis-ov (- start hide-n) start))))
+                                   stmt-nodes)))
+         ;; Replace `return ` with muted `pure ` on the last stmt when it's a plain
+         ;; non-future return (any `return future.*` is already a monadic constructor)
+         (ret-hide-ov
+          (let ((last-s (car (last stmt-nodes))))
+            (when (and last-s (string= (treesit-node-type last-s) "return_statement"))
+              (let* ((s    (treesit-node-start last-s))
+                     (text (buffer-substring-no-properties s (min (+ s 40) (point-max)))))
+                (unless (string-prefix-p "return future." text)
+                  (let ((ov (make-overlay s (+ s 7) nil t nil)))
+                    (overlay-put ov 'pedregal-sugar t)
+                    (overlay-put ov 'display (propertize "pure " 'face 'pedregal-sugar-muted-face))
+                    (overlay-put ov 'evaporate t)
+                    ov))))))
+         ;; Hide `\n\t\t})` after the last statement
+         (close-ov (when (and last-stmt-end (< last-stmt-end call-end))
+                     (pedregal-sugar--make-invis-ov last-stmt-end call-end)))
+         (adjustments (append indent-ovs
+                              (when ret-hide-ov (list ret-hide-ov))
+                              (when close-ov (list close-ov)))))
+    (list ov-prefix ov-func-sig adjustments)))
+
+(defun pedregal-sugar--build-flat-map-value-entry (raw)
+  (let* ((context-stmt (nth 0 raw))
+         (call-node    (nth 1 raw))
+         (expr-node    (nth 2 raw))
+         (var-ident    (nth 3 raw))
+         (block-node   (nth 4 raw))
+         (is-binding   (nth 5 raw))
+         (zs           (treesit-node-start context-stmt))
+         (ze           (treesit-node-end context-stmt))
+         (expr-start   (treesit-node-start expr-node))
+         (expr-end     (treesit-node-end expr-node))
+         (block-start  (treesit-node-start block-node))
+         (block-end    (treesit-node-end block-node))
+         (stmt-nodes   (pedregal-sugar--node-children block-node))
+         (last-stmt    (car (last stmt-nodes)))
+         (last-stmt-end (when last-stmt (treesit-node-end last-stmt)))
+         (call-end     (treesit-node-end call-node))
+         (var-text     (pedregal-sugar--node-text var-ident))
+         (ovs (pedregal-sugar--flat-map-make-ovs
+               zs expr-start expr-end block-start block-node
+               last-stmt-end call-end var-text is-binding)))
+    ;; [zone-start zone-end ret-start expr-start expr-end block-start block-end last-stmt-end call-end var-text ov-prefix ov-func-sig ov-adjustments is-binding]
+    ;;   0          1        2         3           4        5           6         7             8        9         10        11          12             13
+    (vector zs ze zs expr-start expr-end block-start block-end
+            last-stmt-end call-end var-text
+            (nth 0 ovs) (nth 1 ovs) (nth 2 ovs) is-binding)))
+
+(defun pedregal-sugar--rehide-flat-map-value (entry)
+  (when (pedregal-sugar--go-parser-p)
+    (let* ((block-start (aref entry 5))
+           (block-node  (treesit-parent-until
+                         (treesit-node-at block-start 'go)
+                         (lambda (n) (string= (treesit-node-type n) "block"))))
+           (ovs (when block-node
+                  (pedregal-sugar--flat-map-make-ovs
+                   (aref entry 2) (aref entry 3) (aref entry 4)
+                   (aref entry 5) block-node
+                   (aref entry 7) (aref entry 8) (aref entry 9)
+                   (aref entry 13)))))
+      (when ovs
+        (aset entry 10 (nth 0 ovs))
+        (aset entry 11 (nth 1 ovs))
+        (aset entry 12 (nth 2 ovs))))))
+
+(pedregal-sugar-register-pattern
+ (pedregal-sugar--make-pattern
+  :name         'flat-map-value
+  :entries-var  'pedregal-sugar--flat-map-value
+  :revealed-var 'pedregal-sugar--flat-map-value-revealed
+  :scan-fn      #'pedregal-sugar--scan-flat-map-value
+  :build-fn     #'pedregal-sugar--build-flat-map-value-entry
+  :ov-indices   '(10 11 12)
+  :rehide-fn    #'pedregal-sugar--rehide-flat-map-value))
+
+;;; ── Pattern: nil-chain ──────────────────────────────────────────────────────
+;;
+;; Collapses a nil-guard && chain in an if condition into optional-chaining:
+;;
+;;   if metadata != nil && metadata.GetVersion() != nil &&
+;;      metadata.GetVersion().GetSnapshotTime() != nil {
+;;       ...
+;;   }
+;;
+;; Becomes:
+;;
+;;   if metadata?.Version?.SnapshotTime {
+;;       ...
+;;   }
+;;
+;; The condition must be a left-associative && chain where every leaf is
+;; `X != nil' and the left operands form a prefix chain A, A.GetB(),
+;; A.GetB().GetC(), ... — each step a zero-arg GetFoo() call on the previous
+;; step's result. The body block is left untouched. Operands are matched by
+;; source text rather than node identity, since tree-sitter gives each
+;; occurrence of the repeated prefix its own distinct node.
+;;
+;; Entry:  [zone-start zone-end cond-start cond-end display-str ov]
+;;           0          1        2          3        4           5
+
+(defvar-local pedregal-sugar--nil-chain nil)
+(defvar-local pedregal-sugar--nil-chain-revealed nil)
+
+(defun pedregal-sugar--nil-chain-collect-leaves (node)
+  "Collect the leaves of a left-associative && tree in NODE, left to right."
+  (if (and (string= (treesit-node-type node) "binary_expression")
+           (let ((op (treesit-node-child-by-field-name node "operator")))
+             (and op (string= (pedregal-sugar--node-text op) "&&"))))
+      (append (pedregal-sugar--nil-chain-collect-leaves
+               (treesit-node-child-by-field-name node "left"))
+              (pedregal-sugar--nil-chain-collect-leaves
+               (treesit-node-child-by-field-name node "right")))
+    (list node)))
+
+(defun pedregal-sugar--nil-chain-leaf-left (leaf)
+  "If LEAF is `X != nil' (right side nil), return the left operand X. Else nil."
+  (when (string= (treesit-node-type leaf) "binary_expression")
+    (let ((op    (treesit-node-child-by-field-name leaf "operator"))
+          (left  (treesit-node-child-by-field-name leaf "left"))
+          (right (treesit-node-child-by-field-name leaf "right")))
+      (and op left right
+           (string= (pedregal-sugar--node-text op) "!=")
+           (pedregal-sugar--nil-node-p right)
+           left))))
+
+(defun pedregal-sugar--nil-chain-getter-field (call-node prev-left)
+  "If CALL-NODE is a zero-arg GetFoo() whose operand matches PREV-LEFT by text,
+return the stripped field name (Get prefix removed). Else nil."
+  (and (string= (treesit-node-type call-node) "call_expression")
+       (let ((fn   (treesit-node-child-by-field-name call-node "function"))
+             (args (treesit-node-child-by-field-name call-node "arguments")))
+         (and fn args
+              (string= (treesit-node-type fn) "selector_expression")
+              (= (treesit-node-child-count args t) 0)
+              (let ((operand (treesit-node-child-by-field-name fn "operand"))
+                    (field   (treesit-node-child-by-field-name fn "field")))
+                (and operand field
+                     (string= (pedregal-sugar--node-text operand)
+                              (pedregal-sugar--node-text prev-left))
+                     (let ((fn-text (pedregal-sugar--node-text field)))
+                       (and (> (length fn-text) 3)
+                            (string-prefix-p "Get" fn-text)
+                            (let ((c (aref fn-text 3)))
+                              (and (>= c ?A) (<= c ?Z)))
+                            (substring fn-text 3)))))))))
+
+(defun pedregal-sugar--nil-chain-parse (cond-node)
+  "If COND-NODE is a valid nil-guard && chain, return (root-text . field-names).
+Return nil otherwise. Requires at least two leaves so a lone X != nil is left
+to the ne-nil pattern."
+  (let ((leaves (pedregal-sugar--nil-chain-collect-leaves cond-node)))
+    (when (>= (length leaves) 2)
+      (catch 'fail
+        (let (prev-left root-text field-names)
+          (dotimes (i (length leaves))
+            (let* ((leaf (nth i leaves))
+                   (left (pedregal-sugar--nil-chain-leaf-left leaf)))
+              (unless left (throw 'fail nil))
+              (if (= i 0)
+                  (progn
+                    (unless (string= (treesit-node-type left) "identifier")
+                      (throw 'fail nil))
+                    (setq root-text (pedregal-sugar--node-text left))
+                    (setq prev-left left))
+                (let ((name (pedregal-sugar--nil-chain-getter-field left prev-left)))
+                  (unless name (throw 'fail nil))
+                  (push name field-names)
+                  (setq prev-left left)))))
+          (cons root-text (nreverse field-names)))))))
+
+(defun pedregal-sugar--scan-nil-chain (root)
+  (let (result (stack (list root)))
+    (while stack
+      (let* ((node (pop stack))
+             (type (treesit-node-type node)))
+        (when (string= type "if_statement")
+          (let ((cond (treesit-node-child-by-field-name node "condition")))
+            (when cond
+              (let ((parsed (pedregal-sugar--nil-chain-parse cond)))
+                (when parsed
+                  (push (cons cond parsed) result))))))
+        (let ((count (treesit-node-child-count node t)))
+          (dotimes (i count)
+            (push (treesit-node-child node i t) stack)))))
+    result))
+
+(defun pedregal-sugar--nil-chain-make-display (root-text field-names)
+  "Build the optional-chaining display string from ROOT-TEXT and FIELD-NAMES."
+  (let ((muted (propertize "?." 'face 'pedregal-sugar-muted-face)))
+    (concat (propertize root-text 'face 'default)
+            (mapconcat (lambda (f) (concat muted (propertize f 'face 'default)))
+                       field-names
+                       ""))))
+
+(defun pedregal-sugar--build-nil-chain-entry (raw)
+  (let* ((cond-node   (car raw))
+         (parsed      (cdr raw))
+         (root-text   (car parsed))
+         (field-names (cdr parsed))
+         (cs          (treesit-node-start cond-node))
+         (ce          (treesit-node-end cond-node))
+         (disp        (pedregal-sugar--nil-chain-make-display root-text field-names))
+         (ov          (make-overlay cs ce nil t nil)))
+    (overlay-put ov 'pedregal-sugar t)
+    (overlay-put ov 'display disp)
+    (overlay-put ov 'evaporate t)
+    (vector cs ce cs ce disp ov)))
+
+(defun pedregal-sugar--rehide-nil-chain (entry)
+  (let ((ov (make-overlay (aref entry 2) (aref entry 3) nil t nil)))
+    (overlay-put ov 'pedregal-sugar t)
+    (overlay-put ov 'display (aref entry 4))
+    (overlay-put ov 'evaporate t)
+    (aset entry 5 ov)))
+
+(pedregal-sugar-register-pattern
+ (pedregal-sugar--make-pattern
+  :name         'nil-chain
+  :entries-var  'pedregal-sugar--nil-chain
+  :revealed-var 'pedregal-sugar--nil-chain-revealed
+  :scan-fn      #'pedregal-sugar--scan-nil-chain
+  :build-fn     #'pedregal-sugar--build-nil-chain-entry
+  :ov-indices   '(5)
+  :rehide-fn    #'pedregal-sugar--rehide-nil-chain))
 
 (pedregal-sugar--reset-faces)
 
