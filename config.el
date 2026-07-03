@@ -2345,18 +2345,24 @@ When QUIET is non-nil, skip user-facing startup errors."
 (defvar pi-output-buffer-name "*pi*")
 (defvar pi-output-window-height 0.33)
 (defvar pi-output-text-family "Inter Variable")
-(defvar pi-output-text-height 0.92)
-(defvar pi-output-code-height 0.78)
-(defvar pi-output-inline-code-height 0.72)
+(defvar pi-output-text-size 13)
+(defvar pi-output-heading-1-size 15)
+(defvar pi-output-heading-2-size 14)
+(defvar pi-output-heading-3-size 13)
+(defvar pi-output-code-size 11)
+(defvar pi-output-inline-code-size 10)
 
-(defun pi--shrink-code (start end height)
+(defun pi--font-height (point-size)
+  (* point-size 10))
+
+(defun pi--shrink-code (start end point-size)
   (let ((ov (make-overlay start end)))
     (overlay-put ov 'pi-code t)
-    (overlay-put ov 'face `(:height ,height
+    (overlay-put ov 'face `(:height ,(pi--font-height point-size)
                             :family "Berkeley Mono"))))
 
 (defun pi--shrink-code-block (start end)
-  (pi--shrink-code start end pi-output-code-height))
+  (pi--shrink-code start end pi-output-code-size))
 
 (defun pi--shrink-code-blocks ()
   (save-excursion
@@ -2373,7 +2379,7 @@ When QUIET is non-nil, skip user-facing startup errors."
     (while (re-search-forward "`[^`\n]+`" nil t)
       (pi--shrink-code (match-beginning 0)
                        (match-end 0)
-                       pi-output-inline-code-height))))
+                       pi-output-inline-code-size))))
 
 (defun pi--prepare-output-buffer (response)
   (let ((buf (get-buffer-create pi-output-buffer-name)))
@@ -2385,40 +2391,40 @@ When QUIET is non-nil, skip user-facing startup errors."
       (display-line-numbers-mode -1)
       (setq-local line-spacing 0)
       (setq-local face-remapping-alist
-                  `((default (:height ,pi-output-text-height
+                  `((default (:height ,(pi--font-height pi-output-text-size)
                               :family ,pi-output-text-family)
                              default)
-                    (solaire-default-face (:height ,pi-output-text-height
+                    (solaire-default-face (:height ,(pi--font-height pi-output-text-size)
                                            :family ,pi-output-text-family)
                                           solaire-default-face)
-                    (markdown-header-face (:height 1.0
+                    (markdown-header-face (:height ,(pi--font-height pi-output-text-size)
                                            :family ,pi-output-text-family)
                                           markdown-header-face)
-                    (markdown-header-face-1 (:height 1.12
+                    (markdown-header-face-1 (:height ,(pi--font-height pi-output-heading-1-size)
                                              :family ,pi-output-text-family)
                                             markdown-header-face-1)
-                    (markdown-header-face-2 (:height 1.08
+                    (markdown-header-face-2 (:height ,(pi--font-height pi-output-heading-2-size)
                                              :family ,pi-output-text-family)
                                             markdown-header-face-2)
-                    (markdown-header-face-3 (:height 1.04
+                    (markdown-header-face-3 (:height ,(pi--font-height pi-output-heading-3-size)
                                              :family ,pi-output-text-family)
                                             markdown-header-face-3)
-                    (markdown-header-face-4 (:height 1.0
+                    (markdown-header-face-4 (:height ,(pi--font-height pi-output-text-size)
                                              :family ,pi-output-text-family)
                                             markdown-header-face-4)
-                    (markdown-header-face-5 (:height 1.0
+                    (markdown-header-face-5 (:height ,(pi--font-height pi-output-text-size)
                                              :family ,pi-output-text-family)
                                             markdown-header-face-5)
-                    (markdown-header-face-6 (:height 1.0
+                    (markdown-header-face-6 (:height ,(pi--font-height pi-output-text-size)
                                              :family ,pi-output-text-family)
                                             markdown-header-face-6)
-                    (markdown-code-face (:height ,pi-output-code-height
+                    (markdown-code-face (:height ,(pi--font-height pi-output-code-size)
                                          :family "Berkeley Mono")
                                         markdown-code-face)
-                    (markdown-inline-code-face (:height ,pi-output-inline-code-height
+                    (markdown-inline-code-face (:height ,(pi--font-height pi-output-inline-code-size)
                                                 :family "Berkeley Mono")
                                                markdown-inline-code-face)
-                    (markdown-pre-face (:height ,pi-output-code-height
+                    (markdown-pre-face (:height ,(pi--font-height pi-output-code-size)
                                         :family "Berkeley Mono")
                                        markdown-pre-face)))
       (font-lock-flush)
