@@ -537,15 +537,71 @@ first, then jumping."
   (add-hook 'marginalia-mode-hook #'nerd-icons-completion-marginalia-setup))
 
 ;;; Nova child frames for Vertico and Corfu
+(defun my/nova-color (color fallback)
+  "Return Doom COLOR or FALLBACK."
+  (or (ignore-errors (doom-color color)) fallback))
+
+(defun my/set-face-when-present (face &rest args)
+  "Apply ARGS to FACE when FACE exists."
+  (when (facep face)
+    (apply #'set-face-attribute face nil args)))
+
 (defun my/nova-setup-colors ()
   "Apply the current theme colors to Nova frames."
   (setq nova-border-size 1
-        nova-radius-x 12
-        nova-radius-y 12
-        nova-background-color (face-attribute 'default :background nil t)
-        nova-border-color (doom-color 'base4)
-        nova-title-color (doom-color 'fg)
-        nova-title-background-color (doom-color 'bg-alt)))
+        nova-radius-x 10
+        nova-radius-y 10
+        nova-min-height 1
+        nova-background-color (my/nova-color 'bg-alt (face-attribute 'default :background nil t))
+        nova-border-color (my/nova-color 'base4 "#cccccc")
+        nova-title-color (my/nova-color 'fg (face-attribute 'default :foreground nil t))
+        nova-title-background-color (my/nova-color 'bg-alt (face-attribute 'default :background nil t))))
+
+(defun my/nova-corfu-apply-theme ()
+  "Apply theme-aware colors and sizing to Corfu's Nova popup."
+  (let ((bg (my/nova-color 'bg-alt (face-attribute 'default :background nil t)))
+        (fg (my/nova-color 'fg (face-attribute 'default :foreground nil t)))
+        (current (my/nova-color 'selection "#d8dee9"))
+        (border (my/nova-color 'base4 "#cccccc"))
+        (muted (my/nova-color 'base6 "#7f7f7f"))
+        (accent (my/nova-color 'blue "#626fc9")))
+    (my/set-face-when-present 'corfu-default :background bg :foreground fg)
+    (my/set-face-when-present 'corfu-current :background current :foreground fg :weight 'normal)
+    (my/set-face-when-present 'corfu-border :background border)
+    (my/set-face-when-present 'corfu-annotations :foreground muted)
+    (my/set-face-when-present 'corfu-bar :background border)
+    (my/set-face-when-present 'orderless-match-face-0 :background 'unspecified :foreground accent)
+    (with-current-buffer (get-buffer-create nova-corfu--buffer)
+      (setq-local nova-background-color bg
+                  nova-border-color border
+                  nova-border-size 1
+                  nova-radius-x 10
+                  nova-radius-y 10
+                  nova-min-height 1
+                  nova-top-padding 0
+                  nova-left-padding 4
+                  nova-extra-height 1
+                  nova-title-color fg
+                  nova-title-background-color bg))))
+
+(defun my/nova-corfu-popupinfo-apply-theme ()
+  "Apply theme-aware colors and sizing to Corfu popup info's Nova frame."
+  (let ((bg (my/nova-color 'bg-alt (face-attribute 'default :background nil t)))
+        (fg (my/nova-color 'fg (face-attribute 'default :foreground nil t)))
+        (border (my/nova-color 'base4 "#cccccc")))
+    (my/set-face-when-present 'corfu-popupinfo :background bg :foreground fg)
+    (my/set-face-when-present 'corfu-popupinfo-border :background border)
+    (with-current-buffer (get-buffer-create nova-corfu-popupinfo--buffer)
+      (setq-local nova-background-color bg
+                  nova-border-color border
+                  nova-border-size 1
+                  nova-radius-x 10
+                  nova-radius-y 10
+                  nova-min-height 1
+                  nova-top-padding 0
+                  nova-extra-height 1
+                  nova-title-color fg
+                  nova-title-background-color bg))))
 
 (defun my/enable-nova-completion ()
   "Enable Nova rounded child frames for completion in graphical frames."
@@ -559,8 +615,15 @@ first, then jumping."
       (nova-vertico-mode 1))
     (when (featurep 'corfu)
       (require 'nova-corfu)
+      (setq nova-corfu-top 6)
+      (unless (advice-member-p #'my/nova-corfu-apply-theme 'nova-corfu--enable-theme)
+        (advice-add 'nova-corfu--enable-theme :override #'my/nova-corfu-apply-theme))
+      (my/nova-corfu-apply-theme)
       (nova-corfu-mode 1)
       (require 'nova-corfu-popupinfo)
+      (unless (advice-member-p #'my/nova-corfu-popupinfo-apply-theme 'nova-corfu-popupinfo--enable-theme)
+        (advice-add 'nova-corfu-popupinfo--enable-theme :override #'my/nova-corfu-popupinfo-apply-theme))
+      (my/nova-corfu-popupinfo-apply-theme)
       (nova-corfu-popupinfo-mode 1))))
 
 (defun my/enable-nova-completion-in-frame (frame)
