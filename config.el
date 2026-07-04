@@ -2797,7 +2797,7 @@ become \"###\", and entries become markdown list items."
 (add-hook 'purescript-mode-hook #'eglot-ensure)
 (add-hook 'purescript-mode-hook
           (lambda ()
-            (setq-local eglot-send-changes-idle-time 0.05)
+            (setq-local eglot-send-changes-idle-time 0.033)
             (setq-local electric-indent-inhibit t)))
 (after! purescript-mode
   (map! :map purescript-mode-map
