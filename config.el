@@ -537,9 +537,8 @@ first, then jumping."
   (add-hook 'marginalia-mode-hook #'nerd-icons-completion-marginalia-setup))
 
 ;;; Nova child frames for Vertico and Corfu
-(use-package! nova
-  :defer t
-  :config
+(defun my/nova-setup-colors ()
+  "Apply the current theme colors to Nova frames."
   (setq nova-border-size 1
         nova-radius-x 12
         nova-radius-y 12
@@ -548,25 +547,39 @@ first, then jumping."
         nova-title-color (doom-color 'fg)
         nova-title-background-color (doom-color 'bg-alt)))
 
-(use-package! nova-vertico
-  :when (display-graphic-p)
-  :after (vertico vertico-posframe nova)
-  :config
-  (setq nova-vertico-depth-2-max-width 120
-        nova-vertico-deep-depth-max-width 120)
-  (nova-vertico-mode 1))
+(defun my/enable-nova-completion ()
+  "Enable Nova rounded child frames for completion in graphical frames."
+  (when (display-graphic-p)
+    (require 'nova)
+    (my/nova-setup-colors)
+    (when (featurep 'vertico)
+      (require 'nova-vertico)
+      (setq nova-vertico-depth-2-max-width 120
+            nova-vertico-deep-depth-max-width 120)
+      (nova-vertico-mode 1))
+    (when (featurep 'corfu)
+      (require 'nova-corfu)
+      (nova-corfu-mode 1)
+      (require 'nova-corfu-popupinfo)
+      (nova-corfu-popupinfo-mode 1))))
 
-(use-package! nova-corfu
-  :when (display-graphic-p)
-  :after (corfu orderless nova)
-  :config
-  (nova-corfu-mode 1))
+(defun my/enable-nova-completion-in-frame (frame)
+  "Enable Nova completion after creating graphical FRAME."
+  (with-selected-frame frame
+    (my/enable-nova-completion)))
 
-(use-package! nova-corfu-popupinfo
-  :when (display-graphic-p)
-  :after (corfu nova-corfu)
+(use-package! nova
+  :defer t
+  :init
+  (add-hook 'after-init-hook #'my/enable-nova-completion)
+  (add-hook 'server-after-make-frame-hook #'my/enable-nova-completion)
+  (add-hook 'after-make-frame-functions #'my/enable-nova-completion-in-frame)
+  (with-eval-after-load 'corfu
+    (my/enable-nova-completion))
+  (with-eval-after-load 'vertico
+    (my/enable-nova-completion))
   :config
-  (nova-corfu-popupinfo-mode 1))
+  (my/nova-setup-colors))
 
 ;;; Daemon
 (add-hook 'server-after-make-frame-hook #'raise-frame)
