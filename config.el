@@ -549,8 +549,8 @@ first, then jumping."
 (defun my/nova-setup-colors ()
   "Apply the current theme colors to Nova frames."
   (setq nova-border-size 1
-        nova-radius-x 10
-        nova-radius-y 10
+        nova-radius-x 12
+        nova-radius-y 12
         nova-min-height 1
         nova-background-color (my/nova-color 'bg-alt (face-attribute 'default :background nil t))
         nova-border-color (my/nova-color 'base4 "#cccccc")
@@ -565,6 +565,9 @@ first, then jumping."
         (border (my/nova-color 'base4 "#cccccc"))
         (muted (my/nova-color 'base6 "#7f7f7f"))
         (accent (my/nova-color 'blue "#626fc9")))
+    (setq corfu-border-width 0
+          corfu-left-margin-width 0.8
+          corfu-right-margin-width 0.8)
     (my/set-face-when-present 'corfu-default :background bg :foreground fg)
     (my/set-face-when-present 'corfu-current :background current :foreground fg :weight 'normal)
     (my/set-face-when-present 'corfu-border :background border)
@@ -575,8 +578,8 @@ first, then jumping."
       (setq-local nova-background-color bg
                   nova-border-color border
                   nova-border-size 1
-                  nova-radius-x 10
-                  nova-radius-y 10
+                  nova-radius-x 12
+                  nova-radius-y 12
                   nova-min-height 1
                   nova-top-padding 0
                   nova-left-padding 4
@@ -595,19 +598,85 @@ first, then jumping."
       (setq-local nova-background-color bg
                   nova-border-color border
                   nova-border-size 1
-                  nova-radius-x 10
-                  nova-radius-y 10
+                  nova-radius-x 12
+                  nova-radius-y 12
                   nova-min-height 1
                   nova-top-padding 0
                   nova-extra-height 1
                   nova-title-color fg
                   nova-title-background-color bg))))
 
+(defvar my/nova-corfu-padding-x 8
+  "Horizontal padding around Corfu's child frame in Nova pixels.")
+
+(defvar my/nova-corfu-padding-y 6
+  "Vertical padding around Corfu's child frame in Nova pixels.")
+
+(defun my/nova-buffer-local (name variable)
+  "Return VARIABLE's buffer-local value in Nova buffer NAME."
+  (buffer-local-value variable (get-buffer name)))
+
+(defun nova--render-corfu (name svg-object)
+  "Render a plain rounded rectangle around Corfu's child frame."
+  (let* ((width (* (frame-char-width) (or (nova--get-size name :horizontal t) 1)))
+         (height (* (frame-char-height) (or (nova--get-size name) 1)))
+         (border-size (my/nova-buffer-local name 'nova-border-size))
+         (half-border-size (max 1 (round (/ (float border-size) 2))))
+         (rect-width (- width border-size))
+         (rect-height (- height border-size)))
+    (svg-rectangle svg-object
+                   half-border-size
+                   half-border-size
+                   rect-width
+                   rect-height
+                   :rx (my/nova-buffer-local name 'nova-radius-x)
+                   :ry (my/nova-buffer-local name 'nova-radius-y)
+                   :stroke (my/nova-buffer-local name 'nova-border-color)
+                   :stroke-width border-size
+                   :fill-color (my/nova-buffer-local name 'nova-background-color))))
+
+(defun nova--show-corfu (name)
+  "Show Nova using pixel-derived dimensions around Corfu's child frame."
+  (let* ((buffer (get-buffer name))
+         (pos-frame (buffer-local-value 'nova--wrapped-posframe buffer))
+         (parameters (frame-parameters pos-frame))
+         (x (or (cdr (assq 'left parameters)) 0))
+         (y (or (cdr (assq 'top parameters)) 0))
+         (char-width (frame-char-width))
+         (char-height (frame-char-height))
+         (pixel-width (frame-pixel-width pos-frame))
+         (pixel-height (frame-pixel-height pos-frame))
+         (nova-width (max 1 (ceiling (/ (float (+ pixel-width (* 2 my/nova-corfu-padding-x))) char-width))))
+         (nova-height (max 1 (ceiling (/ (float (+ pixel-height (* 2 my/nova-corfu-padding-y))) char-height))))
+         (nova-position (cons (- x my/nova-corfu-padding-x)
+                              (- y my/nova-corfu-padding-y))))
+    (with-current-buffer buffer
+      (setq-local nova--last-size-position
+                  `[,nova-width ,nova-height ,(car nova-position) ,(cdr nova-position)]))
+    (posframe-show (get-buffer-create name)
+                   :width nova-width
+                   :height nova-height
+                   :position nova-position
+                   :nova-frame t)))
+
+(defun my/nova-use-corfu-style (original name title style pos-frame)
+  "Use the pixel-derived Nova style for Corfu frames."
+  (funcall original name title
+           (if (or (and (boundp 'nova-corfu--buffer)
+                        (string= name nova-corfu--buffer))
+                   (and (boundp 'nova-corfu-popupinfo--buffer)
+                        (string= name nova-corfu-popupinfo--buffer)))
+               'corfu
+             style)
+           pos-frame))
+
 (defun my/enable-nova-completion ()
   "Enable Nova rounded child frames for completion in graphical frames."
   (when (display-graphic-p)
     (require 'nova)
     (my/nova-setup-colors)
+    (unless (advice-member-p #'my/nova-use-corfu-style 'nova-show-with-posframe)
+      (advice-add 'nova-show-with-posframe :around #'my/nova-use-corfu-style))
     (when (featurep 'vertico)
       (require 'nova-vertico)
       (setq nova-vertico-depth-2-max-width 120
