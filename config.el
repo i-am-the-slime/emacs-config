@@ -959,6 +959,28 @@ first, then jumping."
             (lambda ()
               (add-hook 'xref-backend-functions #'lsp--xref-backend nil t))))
 
+;;; FFF file search
+(use-package! fff-consult
+  :load-path "~/.emacs.local/fff-emacs/lisp"
+  :commands (fff-find-file
+             fff-grep
+             fff-grep-symbol-at-point
+             fff-diagnostics
+             fff-show-log
+             fff-stop
+             fff-restart)
+  :init
+  (setq fff-helper-program
+        (expand-file-name "~/.emacs.local/fff-emacs/target/release/fff-emacs-helper"))
+  (map! :leader
+        :desc "FFF find project file" "p f" #'fff-find-file
+        (:prefix ("s" . "search")
+         :desc "FFF find file" "F" #'fff-find-file
+         :desc "FFF grep" "G" #'fff-grep
+         :desc "FFF grep symbol" "W" #'fff-grep-symbol-at-point
+         :desc "FFF diagnostics" "D" #'fff-diagnostics
+         :desc "FFF restart" "R" #'fff-restart)))
+
 ;;; Protobuf
 (after! lsp-mode
   (add-to-list 'lsp-language-id-configuration '(protobuf-mode . "protobuf"))
@@ -2367,6 +2389,9 @@ When QUIET is non-nil, skip user-facing startup errors."
   (map! :map go-mode-map :localleader "e" #'go-errcheck-fold-mode))
 
 ;;; Pi AI
+(defconst my/pi-fff-mode "tools-and-ui")
+(setenv "PI_FFF_MODE" my/pi-fff-mode)
+
 (setenv "PORTKEY_API_KEY" "QXPSJKvQa01sHTFJNePh4Ph+ltc9")
 
 (defun pi--render-prompt (buf input)
