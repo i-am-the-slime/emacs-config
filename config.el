@@ -657,7 +657,7 @@ The most recently visited file is focused last."
                 "  fi\n"
                 "  sleep 1\n"
                 "  i=$((i + 1))\n"
-                "done\n"
+                "done\n"))
       (set-file-modes script #o755)
       (if (eq system-type 'darwin)
           ;; launchctl submit runs the job under launchd, fully detached.
