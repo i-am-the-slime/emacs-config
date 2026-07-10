@@ -228,7 +228,8 @@ horizontal dots) can be supplied.  All visual params are optional:
   `(markdown-code-face        :family "Berkeley Mono" :background ,(doom-color 'bg-alt))
   `(markdown-inline-code-face :family "Berkeley Mono" :background ,(doom-color 'bg-alt))
   `(markdown-pre-face         :family "Berkeley Mono" :background ,(doom-color 'bg-alt))
-  '(markdown-markup-face      :height 0.8))
+  '(markdown-markup-face      :height 0.8)
+  '(markdown-bold-face        :weight bold :foreground nil))
 
 (defun my/markdown-compose-list-marker (limit)
   "Render Markdown list markers as a floral glyph when markup is hidden."
@@ -300,8 +301,14 @@ horizontal dots) can be supplied.  All visual params are optional:
 
 (after! markdown-mode
   (setq markdown-list-item-bullets '("❧"))
+  (defun my/markdown-toggle-inline-images-with-markup (&optional _arg)
+    "Refresh compact pretties and show/hide inline images with markup hiding."
+    (my/markdown-refresh-compact-pretties)
+    (markdown-remove-inline-images)
+    (when (bound-and-true-p markdown-hide-markup)
+      (markdown-display-inline-images)))
   (advice-add #'markdown-toggle-markup-hiding
-              :after #'my/markdown-refresh-compact-pretties)
+              :after #'my/markdown-toggle-inline-images-with-markup)
   (add-hook 'doom-after-reload-hook #'my/markdown-compact-pretties-open-buffers)
   ;; Follow local links with gd (goto definition)
   (set-lookup-handlers! '(markdown-mode gfm-mode)
@@ -536,15 +543,10 @@ first, then jumping."
   (nerd-icons-completion-mode)
   (add-hook 'marginalia-mode-hook #'nerd-icons-completion-marginalia-setup))
 
-;;; Nova child frames for Vertico and Corfu
+;;; Nova child frames for Vertico
 (defun my/nova-color (color fallback)
   "Return Doom COLOR or FALLBACK."
   (or (ignore-errors (doom-color color)) fallback))
-
-(defun my/set-face-when-present (face &rest args)
-  "Apply ARGS to FACE when FACE exists."
-  (when (facep face)
-    (apply #'set-face-attribute face nil args)))
 
 (defun my/nova-setup-colors ()
   "Apply the current theme colors to Nova frames."
@@ -557,143 +559,16 @@ first, then jumping."
         nova-title-color (my/nova-color 'fg (face-attribute 'default :foreground nil t))
         nova-title-background-color (my/nova-color 'bg-alt (face-attribute 'default :background nil t))))
 
-(defun my/nova-corfu-apply-theme ()
-  "Apply theme-aware colors and sizing to Corfu's Nova popup."
-  (let ((bg (my/nova-color 'bg-alt (face-attribute 'default :background nil t)))
-        (fg (my/nova-color 'fg (face-attribute 'default :foreground nil t)))
-        (current (my/nova-color 'selection "#d8dee9"))
-        (border (my/nova-color 'base4 "#cccccc"))
-        (muted (my/nova-color 'base6 "#7f7f7f"))
-        (accent (my/nova-color 'blue "#626fc9")))
-    (setq corfu-border-width 0
-          corfu-left-margin-width 0.8
-          corfu-right-margin-width 0.8)
-    (my/set-face-when-present 'corfu-default :background bg :foreground fg)
-    (my/set-face-when-present 'corfu-current :background current :foreground fg :weight 'normal)
-    (my/set-face-when-present 'corfu-border :background border)
-    (my/set-face-when-present 'corfu-annotations :foreground muted)
-    (my/set-face-when-present 'corfu-bar :background border)
-    (my/set-face-when-present 'orderless-match-face-0 :background 'unspecified :foreground accent)
-    (with-current-buffer (get-buffer-create nova-corfu--buffer)
-      (setq-local nova-background-color bg
-                  nova-border-color border
-                  nova-border-size 1
-                  nova-radius-x 12
-                  nova-radius-y 12
-                  nova-min-height 1
-                  nova-top-padding 0
-                  nova-left-padding 4
-                  nova-extra-height 1
-                  nova-title-color fg
-                  nova-title-background-color bg))))
-
-(defun my/nova-corfu-popupinfo-apply-theme ()
-  "Apply theme-aware colors and sizing to Corfu popup info's Nova frame."
-  (let ((bg (my/nova-color 'bg-alt (face-attribute 'default :background nil t)))
-        (fg (my/nova-color 'fg (face-attribute 'default :foreground nil t)))
-        (border (my/nova-color 'base4 "#cccccc")))
-    (my/set-face-when-present 'corfu-popupinfo :background bg :foreground fg)
-    (my/set-face-when-present 'corfu-popupinfo-border :background border)
-    (with-current-buffer (get-buffer-create nova-corfu-popupinfo--buffer)
-      (setq-local nova-background-color bg
-                  nova-border-color border
-                  nova-border-size 1
-                  nova-radius-x 12
-                  nova-radius-y 12
-                  nova-min-height 1
-                  nova-top-padding 0
-                  nova-extra-height 1
-                  nova-title-color fg
-                  nova-title-background-color bg))))
-
-(defvar my/nova-corfu-padding-x 8
-  "Horizontal padding around Corfu's child frame in Nova pixels.")
-
-(defvar my/nova-corfu-padding-y 6
-  "Vertical padding around Corfu's child frame in Nova pixels.")
-
-(defun my/nova-buffer-local (name variable)
-  "Return VARIABLE's buffer-local value in Nova buffer NAME."
-  (buffer-local-value variable (get-buffer name)))
-
-(defun nova--render-corfu (name svg-object)
-  "Render a plain rounded rectangle around Corfu's child frame."
-  (let* ((width (* (frame-char-width) (or (nova--get-size name :horizontal t) 1)))
-         (height (* (frame-char-height) (or (nova--get-size name) 1)))
-         (border-size (my/nova-buffer-local name 'nova-border-size))
-         (half-border-size (max 1 (round (/ (float border-size) 2))))
-         (rect-width (- width border-size))
-         (rect-height (- height border-size)))
-    (svg-rectangle svg-object
-                   half-border-size
-                   half-border-size
-                   rect-width
-                   rect-height
-                   :rx (my/nova-buffer-local name 'nova-radius-x)
-                   :ry (my/nova-buffer-local name 'nova-radius-y)
-                   :stroke (my/nova-buffer-local name 'nova-border-color)
-                   :stroke-width border-size
-                   :fill-color (my/nova-buffer-local name 'nova-background-color))))
-
-(defun nova--show-corfu (name)
-  "Show Nova using pixel-derived dimensions around Corfu's child frame."
-  (let* ((buffer (get-buffer name))
-         (pos-frame (buffer-local-value 'nova--wrapped-posframe buffer))
-         (parameters (frame-parameters pos-frame))
-         (x (or (cdr (assq 'left parameters)) 0))
-         (y (or (cdr (assq 'top parameters)) 0))
-         (char-width (frame-char-width))
-         (char-height (frame-char-height))
-         (pixel-width (frame-pixel-width pos-frame))
-         (pixel-height (frame-pixel-height pos-frame))
-         (nova-width (max 1 (ceiling (/ (float (+ pixel-width (* 2 my/nova-corfu-padding-x))) char-width))))
-         (nova-height (max 1 (ceiling (/ (float (+ pixel-height (* 2 my/nova-corfu-padding-y))) char-height))))
-         (nova-position (cons (- x my/nova-corfu-padding-x)
-                              (- y my/nova-corfu-padding-y))))
-    (with-current-buffer buffer
-      (setq-local nova--last-size-position
-                  `[,nova-width ,nova-height ,(car nova-position) ,(cdr nova-position)]))
-    (posframe-show (get-buffer-create name)
-                   :width nova-width
-                   :height nova-height
-                   :position nova-position
-                   :nova-frame t)))
-
-(defun my/nova-use-corfu-style (original name title style pos-frame)
-  "Use the pixel-derived Nova style for Corfu frames."
-  (funcall original name title
-           (if (or (and (boundp 'nova-corfu--buffer)
-                        (string= name nova-corfu--buffer))
-                   (and (boundp 'nova-corfu-popupinfo--buffer)
-                        (string= name nova-corfu-popupinfo--buffer)))
-               'corfu
-             style)
-           pos-frame))
-
 (defun my/enable-nova-completion ()
   "Enable Nova rounded child frames for completion in graphical frames."
   (when (display-graphic-p)
     (require 'nova)
     (my/nova-setup-colors)
-    (unless (advice-member-p #'my/nova-use-corfu-style 'nova-show-with-posframe)
-      (advice-add 'nova-show-with-posframe :around #'my/nova-use-corfu-style))
     (when (featurep 'vertico)
       (require 'nova-vertico)
       (setq nova-vertico-depth-2-max-width 120
             nova-vertico-deep-depth-max-width 120)
-      (nova-vertico-mode 1))
-    (when (featurep 'corfu)
-      (require 'nova-corfu)
-      (setq nova-corfu-top 6)
-      (unless (advice-member-p #'my/nova-corfu-apply-theme 'nova-corfu--enable-theme)
-        (advice-add 'nova-corfu--enable-theme :override #'my/nova-corfu-apply-theme))
-      (my/nova-corfu-apply-theme)
-      (nova-corfu-mode 1)
-      (require 'nova-corfu-popupinfo)
-      (unless (advice-member-p #'my/nova-corfu-popupinfo-apply-theme 'nova-corfu-popupinfo--enable-theme)
-        (advice-add 'nova-corfu-popupinfo--enable-theme :override #'my/nova-corfu-popupinfo-apply-theme))
-      (my/nova-corfu-popupinfo-apply-theme)
-      (nova-corfu-popupinfo-mode 1))))
+      (nova-vertico-mode 1))))
 
 (defun my/enable-nova-completion-in-frame (frame)
   "Enable Nova completion after creating graphical FRAME."
@@ -706,8 +581,6 @@ first, then jumping."
   (add-hook 'after-init-hook #'my/enable-nova-completion)
   (add-hook 'server-after-make-frame-hook #'my/enable-nova-completion)
   (add-hook 'after-make-frame-functions #'my/enable-nova-completion-in-frame)
-  (with-eval-after-load 'corfu
-    (my/enable-nova-completion))
   (with-eval-after-load 'vertico
     (my/enable-nova-completion))
   :config
@@ -718,44 +591,95 @@ first, then jumping."
 (require 'server)
 (unless (server-running-p) (server-start))
 
-(defvar my/--reopen-after-restart nil
-  "Temp file path holding the file+line to reopen after daemon restart.")
+(defvar my/--reopen-after-restart-file
+  (expand-file-name "restart-buffers" (or (bound-and-true-p doom-profile-state-dir)
+                                          user-emacs-directory))
+  "Fixed path holding the list of (file . line) to reopen after daemon restart.")
 
 (defun my/--reopen-after-restart ()
-  "Reopen the file saved before restart, then remove self from the hook."
-  (when (and my/--reopen-after-restart
-             (file-exists-p my/--reopen-after-restart))
+  "Reopen files saved before restart, then remove self from the hook.
+The most recently visited file is focused last."
+  (when (file-exists-p my/--reopen-after-restart-file)
     (let ((data (with-temp-buffer
-                  (insert-file-contents my/--reopen-after-restart)
+                  (insert-file-contents my/--reopen-after-restart-file)
                   (read (current-buffer)))))
-      (delete-file my/--reopen-after-restart)
-      (setq my/--reopen-after-restart nil)
+      (delete-file my/--reopen-after-restart-file)
       (remove-hook 'server-after-make-frame-hook #'my/--reopen-after-restart)
       (when (consp data)
-        (let ((file (car data))
-              (line (or (cdr data) 1)))
-          (when (file-exists-p file)
-            (run-with-timer
-             0.5 nil
-             (lambda ()
-               (find-file file)
-               (goto-char (point-min))
-               (forward-line (1- line))))))))))
+        (run-with-timer
+         0.5 nil
+         (lambda ()
+           (let ((focused nil))
+             (dolist (entry (nreverse data))
+               (let ((file (car entry))
+                     (line (or (cdr entry) 1)))
+                 (when (and file (file-exists-p file))
+                   (with-current-buffer (find-file-noselect file)
+                     (goto-char (point-min))
+                     (forward-line (1- line))
+                     (setq focused t)))))
+             (when focused
+               (switch-to-buffer (other-buffer (current-buffer) t))))))))))
 
 (defun my/restart-emacs-daemon ()
-  "Restart the Emacs daemon, reopening the current file+line in the new frame."
+  "Restart the Emacs daemon, reopening all file-visiting buffers in the new frame."
   (interactive)
-  (let* ((file (buffer-file-name))
-         (line (and file (line-number-at-pos (point))))
-         (tmp (make-temp-file "emacs-reopen-")))
-    (with-temp-file tmp
-      (prin1 (and file (cons file line)) (current-buffer)))
-    (setq my/--reopen-after-restart tmp)
+  (let* ((buffers (delete nil
+                          (mapcar (lambda (buf)
+                                    (let ((file (buffer-file-name buf)))
+                                      (when (and file (file-exists-p file))
+                                        (with-current-buffer buf
+                                          (cons file (line-number-at-pos (point)))))))
+                                  (buffer-list)))))
+    (with-temp-file my/--reopen-after-restart-file
+      (prin1 buffers (current-buffer)))
     (add-hook 'server-after-make-frame-hook #'my/--reopen-after-restart)
-    (start-process "emacs-restart" nil "sh" "-c"
-                   "sleep 1 && emacs --daemon && emacsclient -n -c")
-    (kill-emacs)))
-(map! :leader :desc "Restart Emacs daemon" "q R" #'my/restart-emacs-daemon)
+    ;; Write a restart script that starts a new daemon and polls emacsclient
+    ;; until it accepts a frame. The script must be fully detached from Emacs's
+    ;; process session so it survives kill-emacs (which tears down the whole
+    ;; session — nohup alone is NOT enough, as it only ignores SIGHUP).
+    ;; On macOS, `launchctl submit` reparents the job to launchd (PID 1) with no
+    ;; plist file and no per-machine setup. On Linux, `setsid` starts a new
+    ;; session. Both are standard system tools available by default.
+    (let ((script (make-temp-file "emacs-restart-"))
+          (label "com.user.emacs-restart")
+          (emacs-bin (executable-find "emacs"))
+          (emacsclient-bin (executable-find "emacsclient")))
+      (with-temp-file script
+        (insert "#!/bin/sh\n"
+                "exec </dev/null >/tmp/emacs-restart.log 2>&1\n"
+                "sleep 2\n"
+                (format "%s --daemon\n" emacs-bin)
+                "i=0\n"
+                "while [ $i -lt 30 ]; do\n"
+                "  if " (format "%s" emacsclient-bin) " -e '(+ 1 1)' >/dev/null 2>&1; then\n"
+                "    " (format "%s -n -c && exit 0\n" emacsclient-bin)
+                "  fi\n"
+                "  sleep 1\n"
+                "  i=$((i + 1))\n"
+                "done\n"
+      (set-file-modes script #o755)
+      (if (eq system-type 'darwin)
+          ;; launchctl submit runs the job under launchd, fully detached.
+          ;; Remove any stale job first, then submit (returns immediately).
+          (progn
+            (call-process "launchctl" nil nil nil "remove" label)
+            (call-process "launchctl" nil nil nil
+                          "submit" "-l" label
+                          "-o" "/tmp/emacs-restart.log"
+                          "-e" "/tmp/emacs-restart.log" "--" script))
+        ;; Linux: setsid starts a new session, fully detached.
+        (start-process "emacs-restart" nil "setsid" script))
+      (kill-emacs))))
+(map! :leader :desc "Restart Emacs daemon" "q r" #'my/restart-emacs-daemon)
+
+;; On daemon startup, check if there are buffers to reopen from a previous restart.
+;; This runs in the NEW daemon — the `add-hook' above only ran in the old one.
+(add-hook 'after-init-hook
+          (lambda ()
+            (when (and (file-exists-p my/--reopen-after-restart-file)
+                       (daemonp))
+              (add-hook 'server-after-make-frame-hook #'my/--reopen-after-restart))))
 
 ;;; Magit
 (after! magit
@@ -974,7 +898,7 @@ first, then jumping."
         (expand-file-name "~/.emacs.local/fff-emacs/target/release/fff-emacs-helper"))
   (map! :leader
         :desc "FFF find project file" "p f" #'fff-find-file
-        (:prefix ("s" . "search")
+        (:prefix ("s" "search")
          :desc "FFF find file" "F" #'fff-find-file
          :desc "FFF grep" "G" #'fff-grep
          :desc "FFF grep symbol" "W" #'fff-grep-symbol-at-point
@@ -2729,7 +2653,7 @@ When QUIET is non-nil, skip user-facing startup errors."
 (map! :n "s-p"    #'pi-ask)
 (map! :i "s-p"    #'pi-ask)
 (map! :leader
-      (:prefix ("z" . "pi")
+      (:prefix ("z" "pi")
        :desc "Pi ask"            :n "p" #'pi-ask
        :desc "Pi rewrite region" :v "i" #'pi-prompt-region))
 
@@ -2991,7 +2915,7 @@ become \"###\", and entries become markdown list items."
 (use-package! dape
   :after go-mode
   :config
-  ;; Info buffers stacked on the right.
+  ;; Info buffers stacked on the right, wider for locals.
   (setq dape-buffer-window-arrangement 'right)
   ;; `dlv debug ./cmd/gr' triggers a full Go build that can take 30s+
   ;; on a cold cache; the default 15s timeout is too short.
@@ -3004,7 +2928,31 @@ become \"###\", and entries become markdown list items."
   ;; Smaller fixed font in dape info buffers (locals, stack, etc.)
   (add-hook 'dape-info-parent-mode-hook
             (defun my/dape-small-font ()
-              (buffer-face-set :height 100)))
+              (buffer-face-set :height 90))
+    )
+  ;; Also apply to child modes (scope, watch, stack)
+  (add-hook 'dape-info-scope-mode-hook
+            (defun my/dape-scope-font ()
+              (buffer-face-set :height 90)))
+  (add-hook 'dape-info-stack-mode-hook
+            (defun my/dape-stack-font ()
+              (buffer-face-set :height 90)))
+  ;; Don't truncate lines in info buffers — let them wrap
+  (setq dape-info-variable-table-aligned t)
+  ;; Make dape side windows wider (default is too narrow for locals)
+  (add-to-list 'display-buffer-alist
+               '("\\*dape-info.*\\*"
+                 (display-buffer-in-side-window)
+                 (side . right)
+                 (window-width . 0.35)))
+  ;; Use crisp Nerd Font icons in the margin instead of pixelated fringe bitmaps.
+  ;; Symbols Nerd Font Mono is installed alongside Berkeley Mono.
+  (setq dape-breakpoint-margin-string
+        (propertize "\uf111" 'face
+                    '(:family "Symbols Nerd Font Mono"
+                      :inherit dape-breakpoint-face)))
+  ;; Use margin instead of fringe for breakpoint indicators
+  (setq-default left-fringe-width 0)
   ;; Small font in gr-run comint buffer
   (add-hook 'comint-mode-hook
             (defun my/comint-small-font ()
