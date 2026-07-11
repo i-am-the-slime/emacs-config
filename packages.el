@@ -86,3 +86,6 @@
 ;; Emacs frontend for the pi coding agent CLI (https://pi.dev).
 ;; On MELPA; Doom's straight recipes resolve it automatically.
 (package! pi-coding-agent)
+
+(package! centaur-tabs)
+(package! obsidian)

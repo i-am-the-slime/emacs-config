@@ -34,6 +34,71 @@
       doom-variable-pitch-font (font-spec :family "Inter Variable" :size 14))
 (setq-default line-spacing 0.15)
 
+;;; Buffer tabs
+(use-package! centaur-tabs
+  :demand t
+  :init
+  (setq centaur-tabs-style "box"
+        centaur-tabs-height 28
+        centaur-tabs-set-icons t
+        centaur-tabs-icon-type 'nerd-icons
+        centaur-tabs-plain-icons t
+        centaur-tabs-gray-out-icons 'buffer
+        centaur-tabs-set-bar 'under
+        centaur-tabs-set-close-button nil
+        centaur-tabs-show-new-tab-button nil
+        centaur-tabs-set-modified-marker t
+        centaur-tabs-modified-marker "●︎"
+        x-underline-at-descent-line t)
+  :config
+  (custom-set-faces!
+    `(centaur-tabs-default
+      :background ,(doom-color 'base2)
+      :foreground ,(doom-color 'base2))
+    `(centaur-tabs-selected
+      :background ,(doom-color 'bg)
+      :foreground ,(doom-color 'blue)
+      :family "Inter Variable"
+      :height 0.75
+      :weight bold
+      :underline (:color ,(doom-color 'blue) :style line))
+    `(centaur-tabs-selected-modified
+      :background ,(doom-color 'bg)
+      :foreground ,(doom-color 'blue)
+      :family "Inter Variable"
+      :height 0.75
+      :weight bold
+      :underline (:color ,(doom-color 'blue) :style line))
+    `(centaur-tabs-unselected
+      :background ,(doom-color 'base2)
+      :foreground ,(doom-color 'base6)
+      :family "Inter Variable"
+      :height 0.75)
+    `(centaur-tabs-unselected-modified
+      :background ,(doom-color 'base2)
+      :foreground ,(doom-color 'base6)
+      :family "Inter Variable"
+      :height 0.75)
+    `(centaur-tabs-active-bar-face
+      :background ,(doom-color 'blue)))
+  (centaur-tabs-mode 1)
+  (centaur-tabs-separator-reset-cache)
+  (centaur-tabs-select-separator-style centaur-tabs-style)
+  (setq centaur-tabs-background-color (doom-color 'base2))
+  (centaur-tabs-headline-match)
+  (map! "C-<prior>" #'centaur-tabs-backward
+        "C-<next>" #'centaur-tabs-forward))
+
+;;; Window dividers
+(setq window-divider-default-right-width 1
+      window-divider-default-bottom-width 1
+      window-divider-default-places t)
+(custom-set-faces!
+  `(window-divider :foreground ,(doom-color 'base2))
+  `(window-divider-first-pixel :foreground ,(doom-color 'base2))
+  `(window-divider-last-pixel :foreground ,(doom-color 'base2)))
+(window-divider-mode 1)
+
 ;;; Folding — use a clean ellipsis instead of the ugly [...] default
 (setq +fold-ellipsis " … ")
 
@@ -353,6 +418,20 @@ first, then jumping."
 (defun my/setup-treemacs-icons ()
   "Load and apply custom treemacs icons. Call interactively to hot-reload."
   (interactive)
+  ;; Its aggregate data file uses broken build-relative paths; load the
+  ;; flattened Straight build artifacts by feature name first.
+  (dolist (feature '(nerd-svg-icons-data-ipsicon
+                     nerd-svg-icons-data-pomicon
+                     nerd-svg-icons-data-octicon
+                     nerd-svg-icons-data-powerline
+                     nerd-svg-icons-data-faicon
+                     nerd-svg-icons-data-wicon
+                     nerd-svg-icons-data-sucicon
+                     nerd-svg-icons-data-devicon
+                     nerd-svg-icons-data-codicon
+                     nerd-svg-icons-data-flicon
+                     nerd-svg-icons-data-mdicon))
+    (require feature))
   (require 'nerd-svg-icons-treemacs-icons)
   (treemacs-load-theme "nerd-svg-icons-treemacs-icons")
   ;; Override folder icons with filled Phosphor SVG
@@ -488,9 +567,10 @@ first, then jumping."
         (setq treemacs-icon-fallback (concat (propertize " " 'display img) " ")))))
   (treemacs-resize-icons 20)
   (clear-image-cache t)
-  (when (treemacs-get-local-buffer)
-    (treemacs-kill-buffer))
-  (treemacs))
+  ;; Keep Treemacs scoped to the project owning the selected file, then reveal
+  ;; that file within the project. Icon refreshes must not replace its workspace.
+  (treemacs-project-follow-mode 1)
+  (treemacs-follow-mode 1))
 
 (add-hook 'server-after-make-frame-hook #'my/setup-treemacs-icons)
 (when (display-graphic-p)
@@ -518,6 +598,34 @@ first, then jumping."
 (add-hook 'gfm-mode-hook #'my/markdown-compact-pretties)
 (add-hook 'gfm-mode-hook #'my/markdown-table-formatting)
 (add-hook 'gfm-mode-hook #'my/markdown-writing-width)
+
+;;; Obsidian vault — Markdown wiki links, note lookup, and backlinks
+(use-package! obsidian
+  :after markdown-mode
+  :custom
+  (obsidian-directory
+   "/Users/mark/Library/Mobile Documents/iCloud~md~obsidian/Documents/Marks Vault")
+  (markdown-enable-wiki-links t)
+  :config
+  (global-obsidian-mode 1)
+  (obsidian-backlinks-mode 1)
+  (defun my/obsidian-unlock-backlinks-width (&rest _)
+    "Allow mouse resizing of the Obsidian backlinks side window."
+    (when-let ((buffer (get-buffer obsidian-backlinks-buffer-name)))
+      (with-current-buffer buffer
+        (setq-local window-size-fixed nil))))
+  (advice-add 'obsidian-open-backlinks-panel
+              :after #'my/obsidian-unlock-backlinks-width)
+  (my/obsidian-unlock-backlinks-width)
+  (map! :leader
+        (:prefix ("n r" . "Obsidian")
+         :desc "Find note" "f" #'obsidian-jump
+         :desc "Create note" "n" #'obsidian-capture
+         :desc "Insert wiki link" "i" #'obsidian-insert-wikilink
+         :desc "Follow link" "o" #'obsidian-follow-link-at-point
+         :desc "Backlinks" "b" #'obsidian-backlink-jump
+         :desc "Daily note" "d" #'obsidian-daily-note
+         :desc "Go back" "p" #'obsidian-jump-back)))
 
 ;;; Which-key — force monospace in the popup buffer so column padding math is correct
 (after! which-key
