@@ -1,4 +1,8 @@
-;;; $DOOMDIR/config.el -*- lexical-binding: t; -*-
+;; -*- lexical-binding: t; no-byte-compile: t; -*-
+;; Only jump to errors, skip warnings
+(setq flycheck-navigation-minimum-level 'error)
+
+;;; $DOOMDIR/config.el
 
 ;;; Identity
 (setq user-full-name "Mark Eibes"
@@ -33,6 +37,27 @@
       doom-symbol-font       (font-spec :family "Berkeley Mono" :size 14)
       doom-variable-pitch-font (font-spec :family "Inter Variable" :size 14))
 (setq-default line-spacing 0.15)
+;;; Berkeley Mono lacks U+2713/2717 (✓ ✗) and other dingbat codepoints, so macOS
+;;; falls back to Apple Color Emoji and renders them as color emoji.  Bind only
+;;; those ranges to JetBrains Mono (same advance width as Berkeley Mono, so cells
+;;; stay aligned) so the fallback never reaches the emoji font.  Narrow on
+;;; purpose: box-drawing / arrows / geometric shapes are left to the macOS
+;;; default so cross-font metric drift can't warp table borders.
+(defun my/text-glyph-fallbacks ()
+  "Route dingbat codepoints missing from Berkeley Mono to JetBrains Mono."
+  (dolist (fontset (list (frame-parameter nil 'font)
+                         "fontset-default" "fontset-startup"))
+    (when fontset
+      (set-fontset-font fontset '(#x2600 . #x26FF) ; misc symbols (☑ etc.)
+                        (font-spec :family "JetBrains Mono"))
+      (set-fontset-font fontset '(#x2700 . #x27BF) ; dingbats — ✓ ✗ ✦ ✧
+                        (font-spec :family "JetBrains Mono"))
+      (set-fontset-font fontset '(#x2900 . #x297F) ; supp arrows-B — ⧗ hourglass
+                        (font-spec :family "PragmataPro Mono")))))
+(my/text-glyph-fallbacks)
+(add-hook 'after-make-frame-functions
+          (lambda (frame)
+            (with-selected-frame frame (my/text-glyph-fallbacks))))
 
 ;;; Buffer tabs
 (use-package! centaur-tabs
@@ -49,7 +74,17 @@
         centaur-tabs-show-new-tab-button nil
         centaur-tabs-set-modified-marker t
         centaur-tabs-modified-marker "●︎"
-        x-underline-at-descent-line t)
+        x-underline-at-descent-line t
+        centaur-tabs-excluded-prefixes
+        '("*epc" "*helm" "*Helm" " *which" "*Compile-Log*"
+          "*Choices" "*Process" "*Calc" "*lsp" "*LSP" "*company"
+          "*Flycheck" "*Ediff" "*ediff" "*tramp" " *Mini"
+          "*straight" " *temp"
+          ;; — extra junk that piled up in tabs —
+          "*backlinks*" "*doom*" "*scratch*" "*Messages*"
+          "*server*" "*Echo Area" " *nova-vertico"
+          "*diff-hl" " *diff-hl" "*code-conversion"
+          " *code-conversion" " *work" "acp-client-stderr"))
   :config
   (custom-set-faces!
     `(centaur-tabs-default
@@ -81,6 +116,24 @@
       :height 0.75)
     `(centaur-tabs-active-bar-face
       :background ,(doom-color 'blue)))
+  ;; centaur-tabs only hides the *tab bar* for excluded-prefixes buffers;
+  ;; it does NOT remove them from the tabset, so they still show as tabs
+  ;; when you're in another buffer.  Override the buffer-list function to
+  ;; actually filter them out of the tab set.
+  (setq centaur-tabs-buffer-list-function
+        (lambda ()
+          (seq-filter
+           (lambda (b)
+             (and (buffer-live-p b)
+                  (let ((name (buffer-name b)))
+                    (and (or (eq (current-buffer) b)
+                             (buffer-file-name b)
+                             (not (char-equal ?\  (aref name 0))))
+                         (or (eq (current-buffer) b)
+                             (not (cl-dolist (prefix centaur-tabs-excluded-prefixes)
+                                    (when (string-prefix-p prefix name)
+                                      (cl-return t))))))))
+           (buffer-list)))))
   (centaur-tabs-mode 1)
   (centaur-tabs-separator-reset-cache)
   (centaur-tabs-select-separator-style centaur-tabs-style)
@@ -88,6 +141,14 @@
   (centaur-tabs-headline-match)
   (map! "C-<prior>" #'centaur-tabs-backward
         "C-<next>" #'centaur-tabs-forward))
+
+;;; Close buffer on cmd+w — kills the buffer, keeps the window.
+;;; Prompts "yes or no" only for modified file-visiting buffers (C-level
+;;; check in kill-buffer); non-file buffers (*scratch*, *pi*, etc.) die
+;;; silently.  Doom's advice on kill-current-buffer switches to a
+;;; fallback buffer so the window stays populated.  centaur-tabs
+;;; removes the tab automatically when the buffer dies.
+(map! "s-w" #'kill-current-buffer)
 
 ;;; Window dividers
 (setq window-divider-default-right-width 1
@@ -732,6 +793,7 @@ The most recently visited file is focused last."
 (defun my/restart-emacs-daemon ()
   "Restart the Emacs daemon, reopening all file-visiting buffers in the new frame."
   (interactive)
+  (my/validate-config-parens) ; abort if config.el is unbalanced — don't kill the daemon on a broken load
   (let* ((buffers (delete nil
                           (mapcar (lambda (buf)
                                     (let ((file (buffer-file-name buf)))
@@ -756,12 +818,20 @@ The most recently visited file is focused last."
       (with-temp-file script
         (insert "#!/bin/sh\n"
                 "exec </dev/null >/tmp/emacs-restart.log 2>&1\n"
-                "sleep 2\n"
+                ;; Wait for the old daemon to die and release the server
+                ;; socket.  (kill-emacs t) skips the confirmation prompt
+                ;; that would hang a --bg-daemon with no terminal, but
+                ;; shutdown hooks (saving buffers, stopping LSP servers)
+                ;; still take a moment.  Polling avoids a fixed sleep.
+                "for j in $(seq 1 15); do\n"
+                "  " (format "%s" emacsclient-bin) " -e '(+ 1 1)' >/dev/null 2>&1 || break\n"
+                "  sleep 1\n"
+                "done\n"
                 (format "%s --daemon\n" emacs-bin)
                 "i=0\n"
                 "while [ $i -lt 30 ]; do\n"
                 "  if " (format "%s" emacsclient-bin) " -e '(+ 1 1)' >/dev/null 2>&1; then\n"
-                "    " (format "%s -n -c && exit 0\n" emacsclient-bin)
+                "    " (format "%s -n -c; exit 0\n" emacsclient-bin)
                 "  fi\n"
                 "  sleep 1\n"
                 "  i=$((i + 1))\n"
@@ -778,7 +848,7 @@ The most recently visited file is focused last."
                           "-e" "/tmp/emacs-restart.log" "--" script))
         ;; Linux: setsid starts a new session, fully detached.
         (start-process "emacs-restart" nil "setsid" script))
-      (kill-emacs))))
+      (kill-emacs t))))
 (map! :leader :desc "Restart Emacs daemon" "q r" #'my/restart-emacs-daemon)
 
 ;; On daemon startup, check if there are buffers to reopen from a previous restart.
@@ -811,6 +881,27 @@ The most recently visited file is focused last."
   :after magit
   :config
   (magit-delta-mode +1))
+
+(after! code-review
+  ;; Reuse Forge's ghub auth token (i-am-the-slime^forge in ~/.authinfo)
+  (setq code-review-auth-login-marker 'forge))
+
+(after! forge
+  ;; Auto-pull forge topics when opening magit-status. Throttled to once
+  ;; per 5 minutes per repo. In selective mode (which we set for large
+  ;; repos) this only fetches repo metadata, not all 4000+ PRs.
+  (defun my/forge-maybe-pull ()
+    "Pull forge data for the current tracked repo, throttled to 5 min."
+    (when-let ((repo (forge-get-repository :tracked?)))
+      (let ((last-pull (oref repo updated))
+            (now (current-time)))
+        (when (or (null last-pull)
+                  (time-less-p
+                   (time-add last-pull (seconds-to-time 300))
+                   now))
+          (forge--pull repo)))))
+  (add-hook 'magit-status-mode-hook #'my/forge-maybe-pull))
+
 
 ;;; Magit review mode — open file with sugar, dim unchanged regions
 (defvar-local my/review-overlays nil)
@@ -977,6 +1068,7 @@ The most recently visited file is focused last."
   (define-key lsp-ui-mode-map [remap xref-find-references]  #'lsp-ui-peek-find-references))
 
 (add-hook 'go-ts-mode-hook #'lsp!)
+(add-hook 'go-ts-mode-hook #'gofmt-before-save)
 
 (after! dumb-jump
   (setq dumb-jump-default-project "/dev/null")
@@ -2926,10 +3018,66 @@ become \"###\", and entries become markdown list items."
         org-modern-keyword t
         org-modern-block-name t
         org-modern-table t
-        org-modern-checkbox '((?X . "[x]") (?- . "[-]") (?\s . "[ ]"))
+        ;; Bullet-journal checkboxes: dot •, in-progress ◔, check ✓
+        org-modern-checkbox '((?X . "✓") (?- . "◔") (?\s . "•"))
         org-modern-tag nil
+        ;; Don't use org-modern's word pills; glyphs are swapped in
+        ;; `my/org-todo-glyph-font-lock' below so headlines read as
+        ;; bullet-journal marks (• ◔ ◌ ◫ ◆ ✓ ✗) instead of "TODO".
         org-modern-todo nil))
 
+;; Glyph-only todo keywords (bullet-journal style). The keyword word is
+;; replaced with a single glyph via a `display' text property; the face
+;; from org's own font-lock (`org-todo'/`+org-todo-cancel'/...) still
+;; applies, so the glyph keeps its state color.
+(defconst my/org-todo-glyphs
+  '(("TODO" . "•")   ; open task
+    ("STRT" . "◔")   ; in progress
+    ("WAIT" . "⧗")   ; waiting on external (hourglass)
+    ("HOLD" . "◫")   ; paused by me
+    ("PROJ" . "◆")   ; project
+    ("IDEA" . "✶")   ; unconfirmed notion
+    ("DONE" . "✓")   ; completed
+    ("KILL" . "✗"))  ; cancelled
+  "Map of org todo keyword -> glyph shown in its place.")
+
+(defun my/org-todo-glyph-font-lock (bound)
+  "Font-lock matcher that swaps todo keywords for glyphs up to BOUND."
+  (let ((regexp (format org-heading-keyword-regexp-format org-todo-regexp)))
+    (catch 'done
+      (while (re-search-forward regexp bound t)
+        (let ((kwd (match-string-no-properties 2)))
+          (when-let* ((glyph (cdr (assoc kwd my/org-todo-glyphs))))
+            (let ((beg (match-beginning 2))
+                  (end (match-end 2)))
+              (put-text-property beg end 'display
+                                  (propertize glyph 'face
+                                              (get-text-property beg 'face))))
+            (goto-char (match-end 0))))))))
+
+(add-hook 'org-mode-hook
+          (lambda ()
+            (font-lock-add-keywords
+             nil '((my/org-todo-glyph-font-lock (0 nil append))))))
+
+;; `DONE' and `KILL' are finished states — the glyph (✓ or ✗) already
+;; conveys the outcome, so the face doesn't need to add color or weight.
+;; Map both to a plain face that inherits `default' (default foreground,
+;; normal weight) instead of `org-done' (bold green) or `+org-todo-cancel'
+;; (bold red). Doom's `org-todo-keyword-faces' only accepts a face symbol
+;; or a color string, so we define a named face.
+(defface my/org-done-plain
+  '((t :inherit default))
+  "Plain face for finished org todo keywords (DONE, KILL).
+Uses the default foreground and weight — no green/red, no bold."
+  :group 'org-faces)
+
+(after! org
+  (setq org-todo-keyword-faces
+        `(("DONE" . my/org-done-plain)
+          ("KILL" . my/org-done-plain)
+          ,@(assoc-delete-all "DONE"
+                              (assoc-delete-all "KILL" org-todo-keyword-faces)))))
 (custom-set-faces!
   '(org-level-1 :height 1.18 :weight extra-bold :family "Berkeley Mono")
   '(org-level-2 :height 1.10 :weight bold       :family "Berkeley Mono")
@@ -2945,17 +3093,24 @@ become \"###\", and entries become markdown list items."
   (remove-hook 'org-mode-hook #'my/org-writing-width))
 (add-hook 'org-mode-hook #'my/org-compact-source-blocks)
 
+(after! evil
+  ;; Make `,` work as localleader everywhere (same as SPC m).
+  ;; doom-leader-map is the SPC prefix keymap; m in it is the localleader prefix.
+  (general-define-key
+    :keymaps 'general-override-mode-map
+    :states '(normal visual motion)
+    (kbd ",") (lookup-key doom-leader-map (kbd "m"))))
+
 (after! org
+  ;; All keybindings under SPC m (and now ,) 
   (map! :map org-mode-map
         :localleader
         :desc "Agenda" "a" #'org-agenda
         :desc "Capture" "C" #'org-capture
         :desc "Calendar" "m" #'calendar
-        :desc "Toggle checkbox" "x" #'org-toggle-checkbox)
-  (evil-define-key* '(normal visual motion) org-mode-map
-    (kbd ", a") #'org-agenda
-    (kbd ", m") #'calendar
-    (kbd ", x") #'org-toggle-checkbox))
+        :desc "Checkbox" "x" #'org-toggle-checkbox
+        :desc "Timestamp" "." #'org-timestamp
+        :desc "Timestamp inactive" "!" #'org-timestamp-inactive))
 
 ;;; Markgraf language server
 (define-derived-mode markgraf-mode prog-mode "Markgraf"
@@ -3147,6 +3302,19 @@ project root."
         :desc "Reload pi process"      "R" #'pi-coding-agent-reload
         :desc "Menu"                   "m" #'pi-coding-agent-menu
         :desc "Install grammars"       "g" #'pi-coding-agent-install-grammars)))
+;;; agent-shell (OMP via ACP) — see `SPC a o' after agent-shell is loaded
+(after! agent-shell
+  (map! :leader :desc "OMP agent" "a o" #'agent-shell)
+  ;; Compact icon-based status/kind labels (✓, ▶, ✗) instead of word labels.
+  (setq agent-shell-status-kind-label-function
+        #'agent-shell--inverse-icon-status-kind-label)
+  ;; Shrink the shell buffer to a tiny font, matching the pi-coding-agent chat.
+  ;; `default' :height cascades to the agent-shell-* faces, which all inherit
+  ;; font-lock-* faces (no explicit :height), so most things shrink together.
+  (defun my/agent-shell-tiny-font ()
+    "Shrink `default' face in agent-shell buffers."
+    (face-remap-add-relative 'default :height 100)) ; ~10pt from a 14pt base
+  (add-hook 'agent-shell-mode-hook #'my/agent-shell-tiny-font))
 
 ;; Enter sends the prompt; S-RET / C-j insert a newline.
 ;; Local-leader (`,`) mirrors the most common actions.
@@ -3173,3 +3341,26 @@ project root."
   "Shrink `default' face in pi-coding-agent chat buffers."
   (face-remap-add-relative 'default :height 100)) ; ~10pt from a 14pt base
 (add-hook 'pi-coding-agent-chat-mode-hook #'my/pi-chat-tiny-font)
+
+;;; Validate config.el *before* a reload/restart can wedge the daemon.
+;;; `check-parens' on `after-save-hook' only helps for manual edits and
+;;; only notifies after the broken file is already on disk, so AI edits
+;; (which write straight to disk) slip past it.  This guard runs
+;; `check-parens' on `doom-user-dir'/config.el before `doom/reload' or
+;; `my/restart-emacs-daemon' proceeds, and aborts if unbalanced — leaving
+;; the daemon on the last-known-good config instead of a half-loaded one.
+(defun my/validate-config-parens ()
+  "Signal if `config.el' has unbalanced parens; return nil otherwise.
+Reports the offending line in the error message so you can jump to it."
+  (with-temp-buffer
+    (insert-file-contents (expand-file-name "config.el" doom-user-dir))
+    (emacs-lisp-mode)
+    (goto-char (point-min))
+    (condition-case e
+        (progn (check-parens) nil)
+      (error
+       (let ((line (line-number-at-pos (point))))
+         (error "config.el:%d: %s — reload aborted to keep the daemon stable"
+                line (cadr e)))))))
+
+(add-hook 'doom-before-reload-hook #'my/validate-config-parens)
